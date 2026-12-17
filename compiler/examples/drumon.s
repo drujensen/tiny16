@@ -168,12 +168,23 @@ ph4chardone:	 LD   A1, A0
 							 RET
 
 ; safeout: output the character in A1, busy-waiting on STAT first so a
-; fast print loop can't outrun the UART transmitter.
+; fast print loop can't outrun the UART transmitter. A CR (0x0D) is
+; automatically followed by an LF (0x0A) - most terminals treat a lone
+; CR as "return to column 0" without advancing a line, which looks
+; like a broken newline; this way every CR this monitor ever emits
+; (including readnum's echo of the user's own Enter key) actually
+; produces a visible new line, with no caller needing to know about it.
 safeout:       PSHR
 sowait:        STAT s0
 							 BNE  s0, zero, :sowait
 							 OUT  A1
-							 POPR
+							 LLI  s2, 0x0D
+							 BNE  A1, s2, :sodone      ; not a CR -> done
+solfwait:      STAT s0
+							 BNE  s0, zero, :solfwait
+							 LLI  A1, 0x0A
+							 OUT  A1
+sodone:        POPR
 							 RET
 
 print:         PSHR
