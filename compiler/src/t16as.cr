@@ -19,6 +19,8 @@ class T16as
       "OUT"  => "00000010",
       "SET"  => "00000011",
       "CLR"  => "00000100",
+      "CMP"  => "00000101",
+      "STAT" => "00000110",
       "INT"  => "00001110",
       "HLT"  => "00001111",
       "LLI"  => "0001",
@@ -26,7 +28,7 @@ class T16as
       "LD"   => "00110000",
       "ST"   => "00110001",
       "LDP"  => "00110010",
-      "STP"  => "00111011",
+      "STP"  => "00110011",
       "ADD"  => "01000000",
       "SUB"  => "01000100",
       "ADC"  => "01001000",
@@ -164,11 +166,62 @@ class T16as
     # remove comments, extra space and empty lines
     program = program.map { |line| line.split(";")[0].strip }.reject(&.empty?)
 
-    # remove commas
-    program = program.map { |line| line.gsub(",", " ") }
+    # Remove commas and collapse extra spaces - but leave the contents of
+    # any quoted string literal untouched. These used to run as plain
+    # line-wide gsubs, which silently ate commas (and collapsed
+    # deliberate spacing) inside string literals like "Hello, Tiny16!".
+    program = program.map do |line|
+      if line.includes?("\"")
+        parts = line.split("\"")
+        parts[0] = parts[0].gsub(",", " ").gsub(/\s+/, " ")
+        parts[-1] = parts[-1].gsub(",", " ").gsub(/\s+/, " ") if parts.size > 1
+        parts.join("\"")
+      else
+        line.gsub(",", " ").gsub(/\s+/, " ")
+      end
+    end
 
-    # remove extra spaces
-    program = program.map { |line| line.gsub(/\s+/, " ") }
+    puts "expanding immediates on *I ALU ops to LLI + register form"
+    # ADDI/SUBI/etc have a native 4-bit immediate path in hardware (see
+    # controller.v), so they only need expanding when the value doesn't fit
+    # (> 15). CMPI has no native hardware form at all (CMP never has an
+    # immediate path), so it always expands.
+    native_immediate_ops = ["ADDI", "SUBI", "ADCI", "SBCI", "MLTI", "DIVI", "MODI",
+                             "ANDI", "ORI", "XORI", "NOTI", "SLAI", "SRAI", "SLLI", "SRLI"]
+    always_expand_ops = ["CMPI"]
+    imm_regex = /^(?:([a-zA-Z][a-zA-Z0-9_]*):\s*)?(#{(native_immediate_ops + always_expand_ops).join("|")})\s+(\S+)\s+(0x[0-9a-fA-F]+|'.')$/
+    expanded = [] of String
+    program.each do |line|
+      if match = line.match(imm_regex)
+        label = match[1]?
+        mnemonic = match[2]
+        dest = match[3]
+        imm = match[4]
+
+        value = imm.starts_with?("0x") ? imm[2..-1].to_i(16) : imm[1].ord
+
+        if value > 15 || always_expand_ops.includes?(mnemonic)
+          if value > 255
+            STDERR.puts "warning: immediate #{imm} on #{mnemonic} #{dest} exceeds 8 bits, truncating"
+            value &= 0xFF
+          end
+
+          # ADDI -> ADD, SUBI -> SUB, etc: the non-immediate form is the
+          # mnemonic with the trailing 'I' dropped.
+          base = mnemonic[0..-2]
+          val_bin = value.to_s(2).rjust(8, '0')
+
+          lli_line = "LLI A5 #{val_bin}"
+          lli_line = "#{label}: #{lli_line}" if label
+          expanded << lli_line
+          expanded << "#{base} #{dest} A5"
+          next
+        end
+      end
+      expanded << line
+    end
+    program = expanded
+    puts program
 
     puts "replacing aliases"
     regex = /(#{aliases.keys.join("|")})(?=\s|$)/
@@ -219,39 +272,72 @@ class T16as
     puts program
 
     puts "replacing LDI with LLI and LUI"
-    program.each_with_index do |line, index|
-      if match = line.match(/^LDI.*0x([0-9a-fA-Z]+)$/)
+    # Built as a fresh array rather than mutated in place: inserting while
+    # iterating with each_with_index only happened to work for programs with
+    # at most one or two label-using lines. With more than that, the
+    # compounding inserts shift the iterator past the array's real bounds
+    # and crash with an IndexError.
+    expanded = [] of String
+    program.each do |line|
+      if match = line.match(/LDI.*0x([0-9a-fA-Z]+)$/)
         if capture = match.captures[0]
-          program.insert(index, program[index])
-
           value = capture.to_i(16)
-          replace = (value >> 8).to_s(2).rjust(8, '0')
-          program[index] = program[index].gsub("LDI", "LUI")
-          program[index] = program[index].gsub(/0x[0-9A-Z]+$/, replace)
+          upper = (value >> 8).to_s(2).rjust(8, '0')
+          lower = (value & 0xFF).to_s(2).rjust(8, '0')
 
-          value = capture[-2..-1].to_i(16)
-          replace = value.to_s(2).rjust(8, '0')
-          program[index + 1] = program[index + 1].gsub("LDI", "LLI")
-          program[index + 1] = program[index + 1].gsub(/0x[0-9A-Z]+$/, replace)
-          program[index + 1] = program[index + 1].gsub(/^[0-9a-zA-Z]+:/, "")
+          lui_line = line.gsub("LDI", "LUI").gsub(/0x[0-9A-Z]+$/, upper)
+          lli_line = line.gsub("LDI", "LLI").gsub(/0x[0-9A-Z]+$/, lower)
+          lli_line = lli_line.gsub(/^[0-9a-zA-Z_]+:/, "")
+
+          expanded << lui_line
+          expanded << lli_line
+          next
         end
       end
 
-      if match = line.match(/LDI.*(:[0-9a-zA-Z]+)$/)
-        program.insert(index, program[index])
-        program[index] = program[index].gsub("LDI", "LUI")
-        program[index + 1] = program[index + 1].gsub("LDI", "LLI")
-        program[index + 1] = program[index + 1].gsub(/^[0-9a-zA-Z]+:/, "")
+      if match = line.match(/LDI.*(:[0-9a-zA-Z_]+)$/)
+        lui_line = line.gsub("LDI", "LUI")
+        lli_line = line.gsub("LDI", "LLI").gsub(/^[0-9a-zA-Z_]+:/, "")
+
+        expanded << lui_line
+        expanded << lli_line
+        next
       end
 
-      if match = line.match(/(JALR|BEQ|BNE|BLT|BGE|BZS|BZC|BNS|BNC|BCS|BCC|BOS|BOC).*(:[0-9a-zA-Z]+)$/)
-        if capture = match.captures[1]
-          program[index] = line.gsub(/:[a-zA-Z]+$/, "")
-          program.insert(index, "LLI BA #{capture}")
-          program.insert(index, "LUI BA #{capture}")
+      # LDI with a character literal: by this point the earlier char-literal
+      # pass has already turned 'c' into a raw 8-bit binary string with no
+      # "0x" prefix, so the hex-pattern case above never matches it. A
+      # single-byte literal always has an upper byte of 0.
+      if match = line.match(/LDI.*([01]{8})$/)
+        lui_line = line.gsub("LDI", "LUI").gsub(/[01]{8}$/, "00000000")
+        lli_line = line.gsub("LDI", "LLI").gsub(/^[0-9a-zA-Z_]+:/, "")
+
+        expanded << lui_line
+        expanded << lli_line
+        next
+      end
+
+      if match = line.match(/(?:^([a-zA-Z][a-zA-Z0-9_]*):\s*)?(JALR|BEQ|BNE|BLT|BGE|BZS|BZC|BNS|BNC|BCS|BCC|BOS|BOC).*(:[0-9a-zA-Z_]+)$/)
+        if capture = match.captures[2]
+          label = match.captures[0]?
+          lui_line = "LUI BA #{capture}"
+          lui_line = "#{label}: #{lui_line}" if label
+
+          # A leading label belongs on the first instruction of this
+          # expansion (what a jump to it should actually land on), not on
+          # the branch itself anymore.
+          branch_line = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "").gsub(/^[a-zA-Z][a-zA-Z0-9_]*:\s*/, "")
+
+          expanded << lui_line
+          expanded << "LLI BA #{capture}"
+          expanded << branch_line
+          next
         end
       end
+
+      expanded << line
     end
+    program = expanded
     puts program
 
     puts "replacing hex 0x? numbers with binary"
@@ -273,7 +359,7 @@ class T16as
     # track labels with their line number
     labels = {} of String => Int32
     program.each_with_index do |line, index|
-      if line.matches?(/^[a-zA-Z]+:\s/)
+      if line.matches?(/^[a-zA-Z][a-zA-Z0-9_]*:\s/)
         labels[line.split(": ")[0]] = index
         program[index] = line.split(": ")[1].strip
       end
@@ -283,16 +369,16 @@ class T16as
     # replace labels with position
     puts "replacing labels with position"
     program.each_with_index do |line, index|
-      if line.matches?(/:[a-zA-Z]+$/)
+      if line.matches?(/:[a-zA-Z][a-zA-Z0-9_]*$/)
         label = line.split(":")[1].strip
         addr = labels[label]
 
         if line.includes?("LUI") # upper 8 bits of address
           replace = (addr >> 8).to_s(2).rjust(8, '0')
-          program[index] = line.gsub(/:[a-zA-Z]+$/, "#{replace}")
+          program[index] = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "#{replace}")
         else
           replace = addr.to_s(2).rjust(8, '0')
-          program[index] = line.gsub(/:[a-zA-Z]+$/, "#{replace}")
+          program[index] = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "#{replace}")
         end
       end
     end

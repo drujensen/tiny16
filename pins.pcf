@@ -42,7 +42,7 @@ set_io PIN_1 A2
 set_io PIN_2 A1
 set_io PIN_3 B1
 set_io PIN_4 C2
-#set_io PIN_5 C1
+# set_io PIN_5 C1
 # set_io PIN_6 D2
 # set_io PIN_7 D1
 # set_io PIN_8 E2
@@ -51,16 +51,6 @@ set_io PIN_4 C2
 # set_io PIN_11 H1
 # set_io PIN_12 J1
 # set_io PIN_13 H2
-
-set_io OUT[7] H2
-set_io OUT[6] J1
-set_io OUT[5] H1
-set_io OUT[4] G2
-set_io OUT[3] E1
-set_io OUT[2] E2
-set_io OUT[1] D1
-set_io OUT[0] D2
-set_io OUT_EN C1
 
 # Right side of board
 # set_io PIN_14 H9
@@ -71,21 +61,16 @@ set_io OUT_EN C1
 # set_io PIN_19 B8
 # set_io PIN_20 A8
 # set_io PIN_21 B7
-set_io PIN_22 A7
-set_io PIN_23 B6
+
+# UART (connect an FTDI/USB-serial adapter here: adapter TXD -> RXD,
+# adapter RXD -> TXD, adapter GND -> GND. 115200 8-N-1.)
+set_io RXD A7  # PIN_22, from FTDI adapter TXD
+set_io TXD B6  # PIN_23, to FTDI adapter RXD
+
 #set_io PIN_24 A6
 
 # RESET
 set_io RST A6 # input
-
-set_io IN[0] H9
-set_io IN[1] D9
-set_io IN[2] D8
-set_io IN[3] C9
-set_io IN[4] A9
-set_io IN[5] B8
-set_io IN[6] A8
-set_io IN[7] B7
 
 # SPI flash interface on bottom of board
 set_io SPI_SS F7

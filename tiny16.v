@@ -3,45 +3,32 @@
 `include "alu.v"
 `include "controller.v"
 `include "bus.v"
-`include "keyboard.v"
-`include "display.v"
+`include "async_tx_rx.v"
+`include "uart_rx.v"
+`include "uart_tx.v"
 `include "clock_divider.v"
 
 module tiny16 (
     input  CLK,            // 16MHz clock
     input  RST,            // reset pin
-    input  [7:0] IN,       // 8-bit input
-    output [7:0] OUT,      // 8-bit output
-    output OUT_EN,
+    input  RXD,            // UART serial input (from FTDI adapter TXD)
+    output TXD,            // UART serial output (to FTDI adapter RXD)
     output USBPU           // USB pull-up resistor
 );
     // drive USB pull-up resistor to '0' to disable USB
     assign USBPU = 0;
 
+    // All wires declared up front (not interleaved with instantiations)
+    // so simulators that require declare-before-use, like iverilog, can
+    // elaborate this - yosys tolerates forward references but iverilog
+    // does not.
     wire clk_1mhz;
-
-    // instantiate the clock divider module
-    clock_divider div (
-        .clk(CLK),
-        .rst(RST),
-        .clk_1mhz(clk_1mhz)
-    );
+    wire [15:0] bus_out;
 
     wire mem_addr_en;
     wire mem_in_en;
     wire mem_out_en;
     wire [15:0] mem_out;
-
-    // instantiate the memory module
-    memory mem (
-        .clk(clk_1mhz),
-        .addr_en(mem_addr_en),
-        .addr(bus_out),
-        .in_en(mem_in_en),
-        .in(bus_out),
-        .out_en(mem_out_en),
-        .out(mem_out)
-    );
 
     wire reg_in_en;
     wire reg_up_en;
@@ -55,6 +42,38 @@ module tiny16 (
     wire [15:0] src;
     wire [15:0] dst;
     wire [15:0] reg_out;
+
+    wire [3:0] alu_opcode;
+    wire alu_out_en;
+    wire [3:0] alu_flags;
+    wire [15:0] alu_out;
+
+    wire ctl_out_en;
+    wire [15:0] ctl_out;
+
+    wire kbd_out_en;
+    wire [15:0] kbd_out;
+
+    wire dsp_in_en;
+    wire tx_busy;
+
+    // instantiate the clock divider module
+    clock_divider div (
+        .clk(CLK),
+        .rst(RST),
+        .clk_1mhz(clk_1mhz)
+    );
+
+    // instantiate the memory module
+    memory mem (
+        .clk(clk_1mhz),
+        .addr_en(mem_addr_en),
+        .addr(bus_out),
+        .in_en(mem_in_en),
+        .in(bus_out),
+        .out_en(mem_out_en),
+        .out(mem_out)
+    );
 
     // instantiate the registers module
     registers regs (
@@ -75,11 +94,6 @@ module tiny16 (
         .out(reg_out)
     );
 
-    wire [3:0] alu_opcode;
-    wire alu_out_en;
-    wire [3:0] alu_flags;
-    wire [15:0] alu_out;
-
     // instantiate the alu module
     alu alu (
         .clk(clk_1mhz),
@@ -92,15 +106,13 @@ module tiny16 (
         .flags(alu_flags)
     );
 
-    wire ctl_out_en;
-    wire [15:0] ctl_out;
-
     // instantiate the controller module
     controller ctrl (
         .clk(clk_1mhz),
         .rst(RST),
         .in(bus_out),
         .flags(alu_flags),
+        .tx_busy(tx_busy),
         .alu_opcode(alu_opcode),
         .alu_out_en(alu_out_en),
         .mem_addr_en(mem_addr_en),
@@ -121,18 +133,13 @@ module tiny16 (
         .out(ctl_out)
     );
 
-    wire kbd_out_en;
-    wire [15:0] kbd_out;
-
-    keyboard kbd (
+    uart_rx kbd (
         .clk(clk_1mhz),
         .rst(RST),
-        .in(IN),
+        .rxd(RXD),
         .out_en(kbd_out_en),
         .out(kbd_out)
     );
-
-    wire [15:0] bus_out;
 
     bus bs (
         .clk(clk_1mhz),
@@ -150,17 +157,12 @@ module tiny16 (
         .out(bus_out)
     );
 
-    wire dsp_in_en;
-    wire [7:0] dsp_out;
-
-    display dsp (
+    uart_tx dsp (
         .clk(clk_1mhz),
         .rst(RST),
         .in_en(dsp_in_en),
         .in(bus_out),
-        .out(dsp_out),
-        .trigger(OUT_EN)
+        .txd(TXD),
+        .tx_busy(tx_busy)
     );
-
-    assign OUT = RST ? 8'h55 : dsp_out;
 endmodule

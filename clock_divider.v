@@ -4,10 +4,16 @@ module clock_divider (
     output reg clk_1mhz
 );
 
-// Assuming a 16 MHz input clock, we need to divide by 16 to get 1 MHz.
-localparam DIVIDE_BY = 1; // 16 MHz - disable clock divider
-//localparam DIVIDE_BY = 8; // 2 MHz
-//localparam DIVIDE_BY = 16384;
+// This is a toggle divider: it flips clk_1mhz every DIVIDE_BY input
+// cycles, so the output frequency is CLK / (2 * DIVIDE_BY), not
+// CLK / DIVIDE_BY. With a 16 MHz input clock:
+//   DIVIDE_BY = 1 -> 8 MHz (NOT 16 MHz - there's no way to fully bypass
+//                    this divider and pass CLK straight through)
+//   DIVIDE_BY = 4 -> 2 MHz  (current: needed for timing closure - see
+//                    memory.v's asynchronous read, which keeps the
+//                    system well under 16 MHz until that's reworked)
+//   DIVIDE_BY = 8 -> 1 MHz
+localparam DIVIDE_BY = 4; // 2 MHz
 
 reg [15:0] counter; // 4-bit counter to count up to 8
 

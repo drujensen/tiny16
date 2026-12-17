@@ -4,18 +4,16 @@ module tiny16_tb;
     // Declare signals and variables
     reg CLK = 0;
     reg RST = 0;
-    reg [7:0] IN;
-    wire [7:0] OUT;
-    wire OUT_EN;
+    reg RXD = 1;  // UART idle state is logic-1
+    wire TXD;
     wire USBPU;
 
     // Instantiate the DUT (Design Under Test)
     tiny16 dut (
         .CLK(CLK),
         .RST(RST),
-        .IN(IN),
-        .OUT(OUT),
-        .OUT_EN(OUT_EN),
+        .RXD(RXD),
+        .TXD(TXD),
         .USBPU(USBPU)
     );
 
@@ -46,8 +44,6 @@ module tiny16_tb;
                      dut.regs.gpr[15]
                   );
         $dumpvars(0, dut);
-
-        IN <= 0;
 
         // simulate reset
         RST <= 1;

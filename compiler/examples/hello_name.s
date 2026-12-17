@@ -1,40 +1,49 @@
-; print hello, Dru
-init: LDI A1 :ques ; load direct "ques" address to A
-      ST A1 :ptr   ; store address to ptr
-loop: LDI A1 :ptr   ; load ptr to A
-      OUT *A1 :ptr  ; output indirect value at ptr
-      ADDI A1 0x1       ; increment ptr
-      ST A1 :ptr   ; store new position to ptr
-      LDA* ptr  ; load value in ptr
-      CMP# 00   ; compare to end of string
-      BNE loop  ; loop if not equal
-      LDA# answ ; load direct "answer" address to A
-      STA ptr   ; store to ptr
-wait: INA       ; get char from input
-      CMP# 00   ; compare input with 0
-      BEQ wait  ; wait until input has a value
-      OUTA      ; echo input
-      STA* ptr  ; indirectly store in answ
-      CMP# 0A   ; check for new line
-      BEQ prnt  ; print results if done
-      LDA ptr   ; load pos
-      INC       ; increment to next address location
-      STA ptr   ; save pos
-      JMP wait  ; get next character
-prnt: LDA# 00   ; set A to 00
-      STA* ptr  ; terminate string with 00
-      LDA# resp ; load response ptr to A
-      STA ptr   ; store in ptr
-res2: LDA ptr   ; load pointer
-      OUT* ptr  ; print response
-      INC       ; increment to next address
-      STA ptr   ; store new position
-      LDA* ptr  ; load value in ptr
-      CMP# 00   ; compare to new line
-      BNE res2  ; if not, print next character
-      JMP init  ; go again
-ptr:  00        ; Pointer to string
+; hello_name (ported to tiny16 assembly from an old mixed-syntax draft).
+; Prompts for a name, reads it in (terminated by newline, echoed as
+; typed), then greets the user with it. Repeats forever.
+;
+; A1 = string pointer / current character
+; A2 = answer-buffer write pointer
+; S0 = scratch for comparison constants
+;
+; Answer buffer is a fixed runtime scratch area starting at 0x80 (not a
+; compile-time string, since it's written at runtime). The original
+; draft relied on "Hello, " and the typed name sitting back-to-back in
+; memory with no terminator between them, printed as one walk - that's
+; fragile (depends on exact memory layout never shifting), so this port
+; prints them as two separate, explicitly-terminated strings instead.
+
+init: LDI  A1, :ques        ; A1 = address of prompt string
+      JSR  :prnt            ; print it
+      LDI  A1, 0x80         ; A1 = start of answer buffer
+      LD   A2, A1           ; A2 = answer buffer write pointer
+wait: IN   A1                ; get char from input
+      BEQ  A1, zero, :wait   ; wait until input has a value
+      OUT  A1                ; echo input
+      STP  A1, A2            ; store char into answer buffer
+      LDI  S0, 0xA           ; newline
+      BEQ  A1, S0, :done     ; done if enter was pressed
+      ADDI A2, 0x1           ; advance buffer pointer
+      JMP  :wait             ; get next character
+done: LDI  A1, 0x0           ; terminator
+      STP  A1, A2            ; terminate the typed name with 00
+      LDI  A1, :resp         ; A1 = address of greeting string
+      JSR  :prnt             ; print "Hello, "
+      LDI  A1, 0x80          ; A1 = start of answer buffer
+      JSR  :prnt             ; print the typed name
+      JMP  :init              ; go again
+
+; prnt: print the null-terminated string pointed to by A1
+prnt: PSHR
+loop: LDP  S0, A1            ; load char at [A1]
+      BEQ  S0, zero, :pret   ; stop at terminator
+      OUT  S0                ; print it
+      ADDI A1, 0x1           ; advance pointer
+      JMP  :loop
+pret: POPR
+      RET
+
 ques: "What is your name? "
       00
 resp: "Hello, "
-answ: 00
+      00

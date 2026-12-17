@@ -5,6 +5,7 @@ module controller (
   input rst,
   input [15:0] in,
   input [3:0] flags,
+  input tx_busy,
   output reg [3:0] alu_opcode,
   output reg [3:0] reg_src_sel,
   output reg [3:0] reg_dst_sel,
@@ -54,7 +55,9 @@ module controller (
 
   // if top 2 bits of instruction is math/logic/shift/mult
   // then output 4 bits otherwise output 8 bits
-  assign out = (inst[15:14] == 1) ? inst[3:0] : inst[7:0];
+  // STAT (SYS funct 6) reuses this same lane to report UART TX-busy
+  assign out = (opcode == 0 && funct == 6) ? {15'b0, tx_busy} :
+               (inst[15:14] == 1) ? inst[3:0] : inst[7:0];
 
   assign alu_funct = inst[13:10];
   assign imm = inst[9];
@@ -72,6 +75,10 @@ module controller (
    .counter(counter)
   );
 
+  // KNOWN ISSUE: only negedge block in the design (everything else is
+  // posedge) - suspected cause of a reproducible glitch seen in tight
+  // print loops on real hardware (clean in simulation though). Not yet
+  // root-caused; likely needs reworking to posedge.
   always @(negedge clk) begin
     // Reset all signals
     alu_opcode <= 4'b0000;
@@ -133,6 +140,25 @@ module controller (
               3 : begin // SET
               end
               4 : begin // CLR
+              end
+              5 : begin // CMP - subtract and set flags, no writeback
+                case (counter)
+                  3: begin
+                    reg_src_sel <= src;
+                    reg_dst_sel <= dst;
+                    alu_opcode <= SUB;
+                    alu_out_en <= 1;
+                  end
+                endcase
+              end
+              6 : begin // STAT - read UART TX-busy flag into a register
+                case (counter)
+                  3: begin
+                    reg_dst_sel <= dst;
+                    ctl_out_en <= 1;
+                    reg_in_en <= 1;
+                  end
+                endcase
               end
               //...
               14 : begin // INT
