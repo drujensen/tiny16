@@ -3,7 +3,7 @@
 module tiny16_tb;
     // Declare signals and variables
     reg CLK = 0;
-    reg RST = 0;
+    reg RST = 1;  // active-LOW: 1 = not in reset
     reg RXD = 1;  // UART idle state is logic-1
     wire TXD;
     wire USBPU;
@@ -45,10 +45,10 @@ module tiny16_tb;
                   );
         $dumpvars(0, dut);
 
-        // simulate reset
-        RST <= 1;
-        #8;
+        // simulate reset (active-LOW)
         RST <= 0;
+        #8;
+        RST <= 1;
 
         #4096;
 

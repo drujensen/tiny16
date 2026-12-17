@@ -340,6 +340,26 @@ class T16as
     program = expanded
     puts program
 
+    puts "zero-padding LLI/LUI hex immediates to a full byte"
+    # LLI/LUI take an 8-bit immediate, but a user may write it with a
+    # single hex digit (e.g. "LLI s2, 0xC"). The generic hex-to-binary
+    # pass below converts each hex digit independently into its own
+    # 4-bit nibble, so a single-digit literal would only contribute 4
+    # bits instead of 8 - the line's final 16-bit right-padding (see
+    # below) then lands that nibble in the upper half of the immediate
+    # byte instead of the lower half (0xC -> 0xC0 instead of 0x0C).
+    # Native 4-bit ALU immediates (ADDI/ANDI/etc, value <= 15) are
+    # exactly one hex digit by construction and must stay that way -
+    # they use the opposite (4-bit) field width - so only LLI/LUI are
+    # padded here.
+    program = program.map do |line|
+      line.gsub(/^((?:[a-zA-Z][a-zA-Z0-9_]*:\s*)?(?:LLI|LUI)\s+\S+\s+)0x([0-9a-fA-F]+)$/) do
+        digits = $2
+        digits = "0" + digits if digits.size.odd?
+        "#{$1}0x#{digits}"
+      end
+    end
+
     puts "replacing hex 0x? numbers with binary"
     program = program.map do |line|
       line.gsub(/0x[0-9a-fA-F]+/) do |match|
@@ -377,7 +397,15 @@ class T16as
           replace = (addr >> 8).to_s(2).rjust(8, '0')
           program[index] = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "#{replace}")
         else
-          replace = addr.to_s(2).rjust(8, '0')
+          # lower 8 bits of address - addr can be >= 256 (any program
+          # with more than 256 words of code before a label), and
+          # without masking, the binary string grows past 8 bits and
+          # silently shifts this instruction's field boundaries (the
+          # combined line still happens to fit back into 4 hex digits
+          # whenever the resulting value's leading bits are 0, so this
+          # doesn't show up as a malformed line - it just quietly
+          # targets the wrong register/immediate).
+          replace = (addr & 0xFF).to_s(2).rjust(8, '0')
           program[index] = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "#{replace}")
         end
       end
@@ -419,7 +447,7 @@ File.open("program.hex", "w") do |f|
   program.each do |line|
     f.puts line.to_i(2).to_s(16).rjust(4, '0').upcase
   end
-  (0..(256 - program.size - 1)).each do |i|
+  (0..(4096 - program.size - 1)).each do |i|
     f.puts "0000"
   end
 end

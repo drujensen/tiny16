@@ -10,13 +10,21 @@
 
 module tiny16 (
     input  CLK,            // 16MHz clock
-    input  RST,            // reset pin
+    input  RST,            // reset pin - active-LOW, internally pulled up
+                            // (see pins.pcf) so that leaving it
+                            // unconnected reads a defined "not in reset"
+                            // level instead of floating. A floating
+                            // active-high reset input was picking up
+                            // noise and re-triggering reset mid-program,
+                            // which looked like a periodic restart glitch.
     input  RXD,            // UART serial input (from FTDI adapter TXD)
     output TXD,            // UART serial output (to FTDI adapter RXD)
     output USBPU           // USB pull-up resistor
 );
     // drive USB pull-up resistor to '0' to disable USB
     assign USBPU = 0;
+
+    wire rst = ~RST;
 
     // All wires declared up front (not interleaved with instantiations)
     // so simulators that require declare-before-use, like iverilog, can
@@ -60,9 +68,38 @@ module tiny16 (
     // instantiate the clock divider module
     clock_divider div (
         .clk(CLK),
-        .rst(RST),
+        .rst(rst),
         .clk_1mhz(clk_1mhz)
     );
+
+    // Power-on-reset + reset stretcher. rst is asserted asynchronously
+    // (immediately, regardless of the clock) but held for a number of
+    // clk_1mhz cycles after it (or power-on) before releasing, rather
+    // than releasing on the very next edge. Real hardware testing
+    // showed the very first instruction fetched after reset/
+    // configuration is unreliable without several cycles of warm-up
+    // first (confirmed directly: a plain reset synchronizer - asserted
+    // async, released after just one clk_1mhz cycle - did not fix it;
+    // stretching the release out by RST_STRETCH_CYCLES did). The
+    // explicit initial values below (`= 0` / `= 1`) also cover power-on
+    // itself, when RST (pulled up, see pins.pcf) never actually pulses
+    // because no button is wired to it - yosys maps these to the FPGA
+    // flip-flops' configuration-time init state, so the stretch runs
+    // even then, not just on an explicit external reset press.
+    localparam RST_STRETCH_CYCLES = 32;
+    reg [5:0] rst_counter = 0;
+    reg rst_sync = 1;
+    always @(posedge clk_1mhz or posedge rst) begin
+      if (rst) begin
+        rst_counter <= 0;
+        rst_sync <= 1;
+      end else if (rst_counter < RST_STRETCH_CYCLES) begin
+        rst_counter <= rst_counter + 1;
+        rst_sync <= 1;
+      end else begin
+        rst_sync <= 0;
+      end
+    end
 
     // instantiate the memory module
     memory mem (
@@ -78,7 +115,7 @@ module tiny16 (
     // instantiate the registers module
     registers regs (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .src_sel(reg_src_sel),
         .dst_sel(reg_dst_sel),
         .in_en(reg_in_en),
@@ -97,7 +134,7 @@ module tiny16 (
     // instantiate the alu module
     alu alu (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .opcode(alu_opcode),
         .src1(dst),
         .src2(src),
@@ -109,7 +146,7 @@ module tiny16 (
     // instantiate the controller module
     controller ctrl (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .in(bus_out),
         .flags(alu_flags),
         .tx_busy(tx_busy),
@@ -135,7 +172,7 @@ module tiny16 (
 
     uart_rx kbd (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .rxd(RXD),
         .out_en(kbd_out_en),
         .out(kbd_out)
@@ -143,7 +180,7 @@ module tiny16 (
 
     bus bs (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .alu_out_en(alu_out_en),
         .alu_out(alu_out),
         .mem_out_en(mem_out_en),
@@ -159,7 +196,7 @@ module tiny16 (
 
     uart_tx dsp (
         .clk(clk_1mhz),
-        .rst(RST),
+        .rst(rst_sync),
         .in_en(dsp_in_en),
         .in(bus_out),
         .txd(TXD),

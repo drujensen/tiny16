@@ -64,7 +64,7 @@ module controller (
   assign ind = inst[8];
 
   wire step_reset;
-  reg halt = 0;
+  reg halt;
 
   assign step_reset = (counter == 7) ? 1 : 0;
 
@@ -75,43 +75,76 @@ module controller (
    .counter(counter)
   );
 
-  // KNOWN ISSUE: only negedge block in the design (everything else is
-  // posedge) - suspected cause of a reproducible glitch seen in tight
-  // print loops on real hardware (clean in simulation though). Not yet
-  // root-caused; likely needs reworking to posedge.
-  always @(negedge clk) begin
-    // Reset all signals
-    alu_opcode <= 4'b0000;
-    reg_src_sel <= 4'b0000;
-    reg_dst_sel <= 4'b0000;
-    alu_out_en <= 0;
-    mem_addr_en <= 0;
-    mem_in_en <= 0;
-    mem_out_en <= 0;
-    reg_in_en <= 0;
-    reg_up_en <= 0;
-    reg_lo_en <= 0;
-    reg_pc_inc <= 0;
-    reg_sp_inc <= 0;
-    reg_sp_dec <= 0;
-    reg_out_en <= 0;
-    ctl_out_en <= 0;
-    kbd_out_en <= 0;
-    dsp_in_en <= 0;
+  // inst/halt are the only genuinely stateful elements in this module -
+  // everything below is pure combinational decode of counter/inst/flags
+  // (see the always @(*) block). This block reads counter's pre-edge
+  // value (standard NBA semantics), one step "behind" what the
+  // combinational block below sees for the same edge - so the case
+  // values here are shifted by one versus the combinational block's
+  // cycle numbers. mem_out_en is driven during (combinational)
+  // counter==2 (see fetch below - memory.v's read is now registered,
+  // taking one extra cycle versus the old asynchronous read), so the
+  // fetched word is only live on the bus during that window; latching
+  // it needs the edge leaving that window, which this block sees as
+  // old counter==2.
+  always @(posedge clk or posedge rst) begin
+    if (rst) begin
+      inst <= 16'h0000;
+      halt <= 0;
+    end else begin
+      case (counter)
+        0: inst <= 16'h0000;
+        2: inst <= in; // latch the fetched instruction
+      endcase
+      if (counter > 3 && opcode == 0 && funct == 15) // HLT
+        halt <= 1;
+    end
+  end
 
+  always @(*) begin
+    // Reset all signals
+    alu_opcode = 4'b0000;
+    reg_src_sel = 4'b0000;
+    reg_dst_sel = 4'b0000;
+    alu_out_en = 0;
+    mem_addr_en = 0;
+    mem_in_en = 0;
+    mem_out_en = 0;
+    reg_in_en = 0;
+    reg_up_en = 0;
+    reg_lo_en = 0;
+    reg_pc_inc = 0;
+    reg_sp_inc = 0;
+    reg_sp_dec = 0;
+    reg_out_en = 0;
+    ctl_out_en = 0;
+    kbd_out_en = 0;
+    dsp_in_en = 0;
+
+    // Fetch now takes 4 cycles instead of 3: memory.v's read is
+    // registered (needed to let yosys infer real block RAM - see
+    // memory.v), so the fetched word isn't live on the bus until one
+    // cycle later than the old asynchronous-read design. Every opcode's
+    // decode phase below is shifted to start at counter==4 instead of 3
+    // to match; opcodes that themselves read memory (LD*, indirect
+    // ALU, POP) need a further +1 for that same reason, while ones that
+    // only write (ST*, PUSH) don't - writes aren't affected by the read
+    // path's extra latency.
     case (counter)
       0 : begin
-        inst <= 16'h0000;
-        reg_src_sel <= PC; //program counter
-        reg_out_en <= 1;  //send pc to bus
-        mem_addr_en <= 1; //send bus to memory address
+        reg_src_sel = PC; //program counter
+        reg_out_en = 1;  //send pc to bus
+        mem_addr_en = 1; //send bus to memory address
       end
       1 : begin
-        mem_out_en <= 1; //send memory to bus
-        reg_pc_inc <= 1; //increment program counter
+        reg_pc_inc = 1; //increment program counter
       end
       2 : begin
-        inst <= in; //get instruction
+        mem_out_en = 1; //send memory to bus
+      end
+      3 : begin
+        // waiting for the instruction to latch (see posedge block
+        // above); nothing to drive here
       end
       default: begin
         case (opcode)
@@ -121,19 +154,19 @@ module controller (
               end
               1 : begin // IN
                 case (counter)
-                  3: begin
-                    reg_dst_sel <= dst;
-                    kbd_out_en <= 1;
-                    reg_in_en <= 1;
+                  4: begin
+                    reg_dst_sel = dst;
+                    kbd_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
               2 : begin // OUT
                 case (counter)
-                  3: begin
-                    reg_src_sel <= dst;
-                    reg_out_en <= 1;
-                    dsp_in_en <= 1;
+                  4: begin
+                    reg_src_sel = dst;
+                    reg_out_en = 1;
+                    dsp_in_en = 1;
                   end
                 endcase
               end
@@ -143,28 +176,27 @@ module controller (
               end
               5 : begin // CMP - subtract and set flags, no writeback
                 case (counter)
-                  3: begin
-                    reg_src_sel <= src;
-                    reg_dst_sel <= dst;
-                    alu_opcode <= SUB;
-                    alu_out_en <= 1;
+                  4: begin
+                    reg_src_sel = src;
+                    reg_dst_sel = dst;
+                    alu_opcode = SUB;
+                    alu_out_en = 1;
                   end
                 endcase
               end
               6 : begin // STAT - read UART TX-busy flag into a register
                 case (counter)
-                  3: begin
-                    reg_dst_sel <= dst;
-                    ctl_out_en <= 1;
-                    reg_in_en <= 1;
+                  4: begin
+                    reg_dst_sel = dst;
+                    ctl_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
               //...
               14 : begin // INT
               end
-              15 : begin // HLT
-                halt <= 1;
+              15 : begin // HLT - halt<=1 handled in the posedge block
               end
               default: begin
               end
@@ -172,19 +204,19 @@ module controller (
           end
           1 : begin // LLI
             case (counter)
-              3: begin
-                reg_dst_sel <= funct;
-                ctl_out_en <= 1;
-                reg_lo_en <= 1;
+              4: begin
+                reg_dst_sel = funct;
+                ctl_out_en = 1;
+                reg_lo_en = 1;
               end
             endcase
           end
           2 : begin // LUI
               case (counter)
-                3 : begin
-                  reg_dst_sel <= funct;
-                  ctl_out_en <= 1;
-                  reg_up_en <= 1;
+                4 : begin
+                  reg_dst_sel = funct;
+                  ctl_out_en = 1;
+                  reg_up_en = 1;
                 end
               endcase
           end
@@ -192,95 +224,95 @@ module controller (
             case (funct)
               0 : begin // LD
                 case (counter)
-                  3 : begin
-                    reg_src_sel <= src;
-                    reg_dst_sel <= dst;
-                    reg_out_en <= 1;
-                    reg_in_en <= 1;
+                  4 : begin
+                    reg_src_sel = src;
+                    reg_dst_sel = dst;
+                    reg_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
               1 : begin // ST
                 case (counter)
-                  3 : begin
-                    reg_src_sel <= dst;
-                    reg_dst_sel <= src;
-                    reg_out_en <= 1;
-                    reg_in_en <= 1;
+                  4 : begin
+                    reg_src_sel = dst;
+                    reg_dst_sel = src;
+                    reg_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
-              2 : begin // LD*
-                reg_src_sel <= src;
-                reg_dst_sel <= dst;
+              2 : begin // LD* (reads memory - needs the extra cycle)
+                reg_src_sel = src;
+                reg_dst_sel = dst;
                 case (counter)
-                  3 : begin
-                    reg_out_en <= 1;
-                    mem_addr_en <= 1;
-                  end
                   4 : begin
-                    mem_out_en <= 1;
-                    reg_in_en <= 1;
+                    reg_out_en = 1;
+                    mem_addr_en = 1;
+                  end
+                  6 : begin
+                    mem_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
-              3 : begin // ST*
+              3 : begin // ST* (writes memory - no extra cycle needed)
                 case (counter)
-                  3 : begin
-                    reg_src_sel <= src;
-                    reg_out_en <= 1;
-                    mem_addr_en <= 1;
-                  end
                   4 : begin
-                    reg_src_sel <= dst;
-                    reg_out_en <= 1;
-                    mem_in_en <= 1;
+                    reg_src_sel = src;
+                    reg_out_en = 1;
+                    mem_addr_en = 1;
+                  end
+                  5 : begin
+                    reg_src_sel = dst;
+                    reg_out_en = 1;
+                    mem_in_en = 1;
                   end
                 endcase
               end
             endcase
           end
           4,5,6,7 : begin // Math, Logic, Shift
-            alu_opcode <= alu_funct;
-            reg_src_sel <= src;
-            reg_dst_sel <= dst;
+            alu_opcode = alu_funct;
+            reg_src_sel = src;
+            reg_dst_sel = dst;
             if (imm) begin
               case (counter)
-                3 : begin
-                  reg_dst_sel <= RES;
-                  ctl_out_en <= 1;
-                  reg_in_en <= 1;
-                end
                 4 : begin
-                  reg_src_sel <= RES;
-                  reg_dst_sel <= dst;
-                  alu_out_en <= 1;
-                  reg_in_en <= 1;
+                  reg_dst_sel = RES;
+                  ctl_out_en = 1;
+                  reg_in_en = 1;
+                end
+                5 : begin
+                  reg_src_sel = RES;
+                  reg_dst_sel = dst;
+                  alu_out_en = 1;
+                  reg_in_en = 1;
                 end
               endcase
             end else begin
-              if (ind) begin
+              if (ind) begin // reads memory - needs the extra cycle
                 case (counter)
-                  3 : begin
-                    reg_out_en <= 1;
-                    mem_addr_en <= 1;
-                  end
                   4 : begin
-                    reg_dst_sel <= RES;
-                    mem_out_en <= 1;
-                    reg_in_en <= 1;
+                    reg_out_en = 1;
+                    mem_addr_en = 1;
                   end
-                  5 : begin
-                    reg_src_sel <= RES;
-                    alu_out_en <= 1;
-                    reg_in_en <= 1;
+                  6 : begin
+                    reg_dst_sel = RES;
+                    mem_out_en = 1;
+                    reg_in_en = 1;
+                  end
+                  7 : begin
+                    reg_src_sel = RES;
+                    alu_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end else begin
                 case (counter)
-                  3 : begin
-                    alu_out_en <= 1;
-                    reg_in_en <= 1;
+                  4 : begin
+                    alu_out_en = 1;
+                    reg_in_en = 1;
                   end
                 endcase
               end
@@ -288,29 +320,29 @@ module controller (
           end
           8 : begin //JALR
             case (counter)
-              3 : begin // store PC
-                reg_src_sel <= PC;
-                reg_dst_sel <= dst;
-                reg_out_en <= 1;
-                reg_in_en <= 1;
+              4 : begin // store PC
+                reg_src_sel = PC;
+                reg_dst_sel = dst;
+                reg_out_en = 1;
+                reg_in_en = 1;
               end
-              4 : begin // Jump to address
-                reg_src_sel <= src;
-                reg_dst_sel <= PC;
-                reg_out_en <= 1;
-                reg_in_en <= 1;
+              5 : begin // Jump to address
+                reg_src_sel = src;
+                reg_dst_sel = PC;
+                reg_out_en = 1;
+                reg_in_en = 1;
               end
             endcase
           end
           9 : begin // BR
             case (counter)
-              3 : begin
-                reg_src_sel <= src;
-                reg_dst_sel <= dst;
-                alu_opcode <= SUB; // Subtract
-                alu_out_en <= 1;
-              end
               4 : begin
+                reg_src_sel = src;
+                reg_dst_sel = dst;
+                alu_opcode = SUB; // Subtract
+                alu_out_en = 1;
+              end
+              5 : begin
                 if ((funct == 0 && flags[0]) || // Zero - Equal
                     (funct == 1 && ~flags[0]) || // No Zero - Not Equal
                     (funct == 2 && flags[1]) || // Negative - Greater Than or Equal Unsigned
@@ -319,47 +351,47 @@ module controller (
                     (funct == 5 && ~flags[2]) || // No Carry
                     (funct == 6 && flags[3]) || // Overflow - Greater Than or Equal
                     (funct == 7 && ~flags[3])) begin // No Overflow - Less Than
-                      reg_src_sel <= BA; // Branch Address
-                      reg_dst_sel <= PC; // Program Counter
-                      reg_out_en <= 1;
-                      reg_in_en <= 1;
+                      reg_src_sel = BA; // Branch Address
+                      reg_dst_sel = PC; // Program Counter
+                      reg_out_en = 1;
+                      reg_in_en = 1;
                 end
               end
             endcase
           end
           10 : begin // Stack Functions
             case (funct)
-              0 : begin // PUSH
+              0 : begin // PUSH (writes memory - no extra cycle needed)
                 case (counter)
-                  3 : begin
-                    reg_sp_dec <= 1;
-                  end
                   4 : begin
-                    reg_src_sel <= SP;
-                    reg_out_en <= 1;
-                    mem_addr_en <= 1;
+                    reg_sp_dec = 1;
                   end
                   5 : begin
-                    reg_src_sel <= dst;
-                    reg_out_en <= 1;
-                    mem_in_en <= 1;
+                    reg_src_sel = SP;
+                    reg_out_en = 1;
+                    mem_addr_en = 1;
+                  end
+                  6 : begin
+                    reg_src_sel = dst;
+                    reg_out_en = 1;
+                    mem_in_en = 1;
                   end
                 endcase
               end
-              1 : begin // POP
+              1 : begin // POP (reads memory - needs the extra cycle)
                 case (counter)
-                  3 : begin
-                    reg_src_sel <= SP;
-                    reg_out_en <= 1;
-                    mem_addr_en <= 1;
-                  end
                   4 : begin
-                    mem_out_en <= 1;
-                    reg_dst_sel <= dst;
-                    reg_in_en <= 1;
+                    reg_src_sel = SP;
+                    reg_out_en = 1;
+                    mem_addr_en = 1;
                   end
-                  5 : begin
-                    reg_sp_inc <= 1;
+                  6 : begin
+                    mem_out_en = 1;
+                    reg_dst_sel = dst;
+                    reg_in_en = 1;
+                  end
+                  7 : begin
+                    reg_sp_inc = 1;
                   end
                 endcase
               end

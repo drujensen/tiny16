@@ -31,7 +31,14 @@ module registers (
     if (rst) begin
       gpr[0]  <= 16'h0000;
       gpr[1]  <= 16'h0000;
-      gpr[2]  <= 16'h0100;
+      gpr[2]  <= 16'h0FFF; // top of the 4096-word memory (see memory.v) -
+                           // 0x0100 was a leftover from when memory was
+                           // only 256 words; left at that value after
+                           // the 4096-word expansion, the stack (growing
+                           // down from here) and any program whose code
+                           // + data reached anywhere near address 256
+                           // would collide, silently corrupting whichever
+                           // was read last
       gpr[3]  <= 16'h0000;
       gpr[4]  <= 16'h0000;
       gpr[5]  <= 16'h0000;

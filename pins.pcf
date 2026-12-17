@@ -69,8 +69,11 @@ set_io TXD B6  # PIN_23, to FTDI adapter RXD
 
 #set_io PIN_24 A6
 
-# RESET
-set_io RST A6 # input
+# RESET - active-LOW, internal pull-up so an unconnected pin reads a
+# defined "not in reset" level instead of floating (a floating
+# active-high input was picking up noise and glitching into reset
+# mid-program).
+set_io -pullup yes RST A6 # input
 
 # SPI flash interface on bottom of board
 set_io SPI_SS F7
