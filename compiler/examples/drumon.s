@@ -174,6 +174,9 @@ ph4chardone:	 LD   A1, A0
 ; like a broken newline; this way every CR this monitor ever emits
 ; (including readnum's echo of the user's own Enter key) actually
 ; produces a visible new line, with no caller needing to know about it.
+; A1 is restored to its original value (the CR) before returning -
+; readnum returns its terminator character in A1, and write:/read:
+; depend on that still being 0x0D to recognize Enter.
 safeout:       PSHR
 sowait:        STAT s0
 							 BNE  s0, zero, :sowait
@@ -182,8 +185,10 @@ sowait:        STAT s0
 							 BNE  A1, s2, :sodone      ; not a CR -> done
 solfwait:      STAT s0
 							 BNE  s0, zero, :solfwait
+							 LD   s3, A1               ; save A1 (0x0D) before clobbering it
 							 LLI  A1, 0x0A
 							 OUT  A1
+							 LD   A1, s3                ; restore it
 sodone:        POPR
 							 RET
 
