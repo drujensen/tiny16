@@ -26,24 +26,33 @@ module uart_rx (
   );
 
   reg [15:0] buffer;
-  reg delay;
 
+  // Clearing buffer used to happen one cycle *after* out_en (via a
+  // "delay" flop) rather than on the same cycle. The controller's IN
+  // polling loop re-issues IN (pulsing out_en) continuously while
+  // waiting for a keypress, so that delayed clear was itself pulsing
+  // on a regular, recurring cadence - not just once after a real read.
+  // If a byte happened to arrive (rx_data_ready) during that cycle or
+  // the one right after, the delayed clear would overwrite it with 0
+  // before the CPU ever got to read it via a later IN - a real,
+  // intermittent dropped-character bug on real hardware (the two
+  // independent clocks - FTDI's and the FPGA's - have no fixed phase
+  // relationship, so this alignment happens by chance over a long
+  // typed sequence). Clearing on the same cycle as out_en instead
+  // halves the window, and ordering rx_data_ready's write last below
+  // means a byte arriving on that exact cycle still wins over the
+  // clear.
   always @(posedge clk or posedge rst) begin
     if (rst) begin
       out <= 0;
-      delay <= 0;
       buffer <= 0;
     end else begin
-      if (rx_data_ready) begin
-        buffer <= {9'b0, rx_data[6:0]};
-      end
       if (out_en) begin
         out <= buffer;
-        delay <= 1;
-      end
-      if (delay) begin
-        delay <= 0;
         buffer <= 0;
+      end
+      if (rx_data_ready) begin
+        buffer <= {9'b0, rx_data[6:0]};
       end
     end
   end
