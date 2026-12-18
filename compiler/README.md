@@ -17,7 +17,7 @@ Write your assembly file - see `/examples` for the available opcodes and some wo
 programs, including `drumon.s`, a small WozMon-style monitor.
 
 ```
-bin/t16as [--org ADDR] [--size N] file.s
+bin/t16as [--org ADDR] [--size N] [--out FILE] file.s
 ```
 
 - **`--org ADDR`** (decimal or `0x`-prefixed hex, default `0`): the address this
@@ -33,15 +33,20 @@ bin/t16as [--org ADDR] [--size N] file.s
   word accounted for, or simulation sees unfilled words as `x` (unknown), and real
   hardware's behavior for an unfilled word isn't something this project has verified
   either way.
-- **Neither flag given**: `program.hex` holds just this program's own words (no
-  padding), and a ready-to-paste command for `drumon.s`'s `w`/`e` commands is printed -
-  this is the mode for a small program you're hand-depositing into a running monitor
-  rather than flashing.
+- **Neither `--org` nor `--size` given**: the output holds just this program's own words
+  (no padding), and a ready-to-paste command for `drumon.s`'s `w`/`e` commands is
+  printed - this is the mode for a small program you're hand-depositing into a running
+  monitor rather than flashing.
+- **`--out FILE`** (default `program.hex`): where to write the output. Handy for
+  writing straight to the project root (`--out ../program.hex`) instead of the usual
+  assemble-then-`cp` dance, or for keeping more than one assembled program's hex around
+  at once without overwriting each other.
 
 Examples:
 ```shell
-# a full program to flash as the whole memory image
-./bin/t16as --size 8192 examples/drumon.s
+# a full program to flash as the whole memory image, written straight to
+# the project root
+./bin/t16as --size 8192 --out ../program.hex examples/drumon.s
 
 # a relocatable snippet to paste into a running monitor at 0x0300
 ./bin/t16as --org 0x0300 examples/hello_drumon.s

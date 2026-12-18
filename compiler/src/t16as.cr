@@ -446,8 +446,9 @@ end
 
 origin = 0
 size = nil
+output_file = "program.hex"
 OptionParser.parse do |parser|
-  parser.banner = "Usage: t16as [--org ADDR] [--size N] file.s"
+  parser.banner = "Usage: t16as [--org ADDR] [--size N] [--out FILE] file.s"
   parser.on("--org ADDR", "Starting address (decimal or 0x-prefixed hex) this " \
             "program's labels/branch targets are computed for. Defaults to 0 " \
             "(a program assembled to run starting at address 0). Pass the " \
@@ -455,14 +456,17 @@ OptionParser.parse do |parser|
             "otherwise.") do |addr|
     origin = addr.starts_with?("0x") ? addr[2..-1].to_i(16) : addr.to_i
   end
-  parser.on("--size N", "Pad program.hex with zero words up to N total " \
+  parser.on("--size N", "Pad the output with zero words up to N total " \
             "(matching memory.v's actual word count, e.g. 8192) - needed " \
             "for a program meant to be flashed as a full memory image. " \
             "Omit entirely for a snippet meant to be hand-deposited into a " \
-            "running monitor instead: program.hex then holds just this " \
+            "running monitor instead: the output then holds just this " \
             "program's own words, and a ready-to-paste drumon \"w\" command " \
             "is printed.") do |n|
     size = n.to_i
+  end
+  parser.on("--out FILE", "Output file (default: program.hex).") do |path|
+    output_file = path
   end
 end
 
@@ -470,7 +474,7 @@ t16as = T16as.new
 program = t16as.compile(origin)
 hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
 
-File.open("program.hex", "w") do |f|
+File.open(output_file, "w") do |f|
   hex_words.each { |w| f.puts w }
   if s = size
     (0..(s - hex_words.size - 1)).each { |i| f.puts "0000" }

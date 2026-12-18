@@ -198,14 +198,13 @@ shards build
 ```
 
 This produces `compiler/bin/t16as`. See `compiler/README.md` for the full `--org`/
-`--size` flag reference - the short version:
+`--size`/`--out` flag reference - the short version:
 
 - **Flashing a full program as the computer's entire memory image** (like the monitor
-  below): assemble with `--size 8192` (matching `memory.v`'s current word count), then
-  copy the result into the project root before `make`:
+  below): assemble with `--size 8192` (matching `memory.v`'s current word count),
+  writing straight to the project root with `--out`:
   ```shell
-  ./bin/t16as --size 8192 examples/drumon.s
-  cp program.hex ../program.hex
+  ./bin/t16as --size 8192 --out ../program.hex examples/drumon.s
   ```
   Without `--size`, the output isn't padded to fill memory - fine for a snippet you're
   depositing by hand (see below), but *not* what you want to flash as the whole system
@@ -225,8 +224,7 @@ This produces `compiler/bin/t16as`. See `compiler/README.md` for the full `--org
 ```shell
 cd compiler
 shards build
-./bin/t16as --size 8192 examples/drumon.s
-cp program.hex ../program.hex
+./bin/t16as --size 8192 --out ../program.hex examples/drumon.s
 cd ..
 make clean && make
 # press the board's reset button, then:
