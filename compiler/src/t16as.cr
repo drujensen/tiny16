@@ -445,40 +445,39 @@ class T16as
 end
 
 origin = 0
+size = nil
 OptionParser.parse do |parser|
-  parser.banner = "Usage: t16as [--org ADDR] file.s"
+  parser.banner = "Usage: t16as [--org ADDR] [--size N] file.s"
   parser.on("--org ADDR", "Starting address (decimal or 0x-prefixed hex) this " \
-            "program will be deposited at via drumon's \"w\" command, instead " \
-            "of flashed as a full memory image at address 0. Label/branch " \
-            "targets are computed for that address, and a ready-to-paste " \
-            "\"w\" command is printed instead of writing a full 8192-word " \
-            "program.hex.") do |addr|
+            "program's labels/branch targets are computed for. Defaults to 0 " \
+            "(a program assembled to run starting at address 0). Pass the " \
+            "address you intend to deposit it at via drumon's \"w\" command " \
+            "otherwise.") do |addr|
     origin = addr.starts_with?("0x") ? addr[2..-1].to_i(16) : addr.to_i
+  end
+  parser.on("--size N", "Pad program.hex with zero words up to N total " \
+            "(matching memory.v's actual word count, e.g. 8192) - needed " \
+            "for a program meant to be flashed as a full memory image. " \
+            "Omit entirely for a snippet meant to be hand-deposited into a " \
+            "running monitor instead: program.hex then holds just this " \
+            "program's own words, and a ready-to-paste drumon \"w\" command " \
+            "is printed.") do |n|
+    size = n.to_i
   end
 end
 
 t16as = T16as.new
 program = t16as.compile(origin)
+hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
 
-if origin == 0
-  # normal case: a full program meant to be flashed as its own memory
-  # image, padded out to memory.v's full 8192 words.
-  File.open("program.hex", "w") do |f|
-    program.each do |line|
-      f.puts line.to_i(2).to_s(16).rjust(4, '0').upcase
-    end
-    (0..(8192 - program.size - 1)).each do |i|
-      f.puts "0000"
-    end
+File.open("program.hex", "w") do |f|
+  hex_words.each { |w| f.puts w }
+  if s = size
+    (0..(s - hex_words.size - 1)).each { |i| f.puts "0000" }
   end
-else
-  # relocated snippet meant to be hand-deposited into a running
-  # monitor - program.hex holds just this program's own words (no
-  # padding), and we also print the drumon "w" command ready to paste.
-  hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
-  File.open("program.hex", "w") do |f|
-    hex_words.each { |w| f.puts w }
-  end
+end
+
+unless size
   puts ""
   puts "Paste into drumon to deposit this program at 0x#{origin.to_s(16).rjust(4, '0').upcase}:"
   puts "w#{origin.to_s(16).rjust(4, '0').upcase} #{hex_words.join(" ")}"
