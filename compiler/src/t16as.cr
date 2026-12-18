@@ -1,3 +1,5 @@
+require "option_parser"
+
 class T16as
   VERSION = "0.1.0"
   property aliases = {} of String => String
@@ -159,7 +161,7 @@ class T16as
     } of String => String
   end
 
-  def compile : Array(String)
+  def compile(origin : Int32 = 0) : Array(String)
     # split into lines
     program = ARGF.gets_to_end.split("\n")
 
@@ -376,11 +378,14 @@ class T16as
     end
     puts program
 
-    # track labels with their line number
+    # track labels with their line number - offset by origin so a
+    # program meant to be deposited somewhere other than address 0 (see
+    # the --org flag below) gets branch/jump targets that are correct
+    # for where it will actually live, not where it was assembled from.
     labels = {} of String => Int32
     program.each_with_index do |line, index|
       if line.matches?(/^[a-zA-Z][a-zA-Z0-9_]*:\s/)
-        labels[line.split(": ")[0]] = index
+        labels[line.split(": ")[0]] = index + origin
         program[index] = line.split(": ")[1].strip
       end
     end
@@ -439,15 +444,43 @@ class T16as
   end
 end
 
-t16as = T16as.new
-program = t16as.compile
+origin = 0
+OptionParser.parse do |parser|
+  parser.banner = "Usage: t16as [--org ADDR] file.s"
+  parser.on("--org ADDR", "Starting address (decimal or 0x-prefixed hex) this " \
+            "program will be deposited at via drumon's \"w\" command, instead " \
+            "of flashed as a full memory image at address 0. Label/branch " \
+            "targets are computed for that address, and a ready-to-paste " \
+            "\"w\" command is printed instead of writing a full 8192-word " \
+            "program.hex.") do |addr|
+    origin = addr.starts_with?("0x") ? addr[2..-1].to_i(16) : addr.to_i
+  end
+end
 
-# write to file
-File.open("program.hex", "w") do |f|
-  program.each do |line|
-    f.puts line.to_i(2).to_s(16).rjust(4, '0').upcase
+t16as = T16as.new
+program = t16as.compile(origin)
+
+if origin == 0
+  # normal case: a full program meant to be flashed as its own memory
+  # image, padded out to memory.v's full 8192 words.
+  File.open("program.hex", "w") do |f|
+    program.each do |line|
+      f.puts line.to_i(2).to_s(16).rjust(4, '0').upcase
+    end
+    (0..(8192 - program.size - 1)).each do |i|
+      f.puts "0000"
+    end
   end
-  (0..(8192 - program.size - 1)).each do |i|
-    f.puts "0000"
+else
+  # relocated snippet meant to be hand-deposited into a running
+  # monitor - program.hex holds just this program's own words (no
+  # padding), and we also print the drumon "w" command ready to paste.
+  hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
+  File.open("program.hex", "w") do |f|
+    hex_words.each { |w| f.puts w }
   end
+  puts ""
+  puts "Paste into drumon to deposit this program at 0x#{origin.to_s(16).rjust(4, '0').upcase}:"
+  puts "w#{origin.to_s(16).rjust(4, '0').upcase} #{hex_words.join(" ")}"
+  puts "Then run it with: e#{origin.to_s(16).rjust(4, '0').upcase}"
 end
