@@ -11,17 +11,25 @@
 ; after, or RET would jump back into this same routine instead of
 ; back to the monitor.
 ;
-; Deposit starting at 0x0300 (adjust the two LUI/LLI a0 lines below to
-; match if you pick a different address - they must point at this
-; file's own "Hello, World!" string, which lands right after the code).
-LUI a0, 0x03    ; upper(0x0309) - address of the string below
-LLI a0, 0x09    ; lower(0x0309) - code is 9 words, string starts right after
-LLI a1, 0xD     ; "Hello, World!" is 13 characters
-PSH RA          ; save execute:'s return address - print below clobbers RA
-LUI BA, 0x00    ; upper(0x003D) - drumon's print: address in this build
-LLI BA, 0x3D    ; lower(0x003D) - stdlib.s's print: moved here since drumon
-                ; now .includes it rather than defining it itself
-JALR RA, BA     ; call print(a0, a1)
-POP RA          ; restore execute:'s return address
-RET             ; back to the monitor prompt
-"Hello, World!"
+; .text declares where this is meant to live once deposited, so it
+; assembles with a plain "t16as examples/hello_drumon.s" - no --org
+; flag needed (and none should be passed: --org adds on top of this
+; address rather than replacing it). Change the address here, not via
+; a flag, to deposit this somewhere else.
+.text 0x0300
+LDI  a0, :greeting   ; a0 = address of the string below
+LLI  a1, 0xD         ; "Hello, World!" is 13 characters
+PSH  RA              ; save execute:'s return address - print below clobbers RA
+LUI  BA, 0x00        ; upper(0x003D) - drumon's print: address in this build
+LLI  BA, 0x3D        ; lower(0x003D) - stdlib.s's print: moved here since
+                     ; drumon .includes it rather than defining it itself.
+                     ; This file deliberately does NOT .include stdlib.s -
+                     ; the whole point here is calling into drumon's
+                     ; resident copy, which only works via a hardcoded
+                     ; address (see "Sharing code" in compiler/README.md) -
+                     ; so this line needs updating whenever drumon.s/
+                     ; stdlib.s changes shift print:'s address.
+JALR RA, BA          ; call print(a0, a1)
+POP  RA              ; restore execute:'s return address
+RET                  ; back to the monitor prompt
+greeting: "Hello, World!"

@@ -271,10 +271,12 @@ protection, so it's on you to avoid overlapping drumon's own code or the stack's
 working depth. `0x0300`-ish and up is a reasonable, safe starting point.
 
 1. Write your program as ordinary tiny16 assembly - branches, loops, subroutines, all
-   fine, since `--org` makes every label resolve correctly for wherever you place it:
+   fine, since either `--org ADDR` or a `.text ADDR` directive in the file itself
+   makes every label resolve correctly for wherever you place it (`hello_drumon.s`
+   uses the latter, so it needs no flag at all):
    ```shell
    cd compiler
-   ./bin/t16as --org 0x0300 examples/hello_drumon.s
+   ./bin/t16as examples/hello_drumon.s
    ```
 2. This prints something like:
    ```
