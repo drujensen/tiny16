@@ -1,9 +1,15 @@
 # Tiny16 Computer
 
-The Tiny16 computer is a 16bit system built on the TinyFPGA B-Series.  The system
-has similar capabilites as a C6502 8bit system.
+The Tiny16 computer is a 16bit system built on the TinyFPGA BX (iCE40LP8K). The system
+has similar capabilities as a 6502 8bit system, with a UART-based terminal interface
+instead of a parallel keyboard/display.
 
-The computer can support 128KB of RAM and has a 16bit bus and instruction set.  memory is 16bit per address location instead of 8bit. This keeps the system 16bit aligned with no special handling.  everything is 16bits.
+Memory is 16bit per address location instead of 8bit, so the system stays 16bit aligned
+throughout with no special byte-handling. The registers are 16bit and can in principle
+address up to 64K words, but the physical memory implemented in `memory.v` is 8192 words
+(16KB) - the full block-RAM budget of the iCE40LP8K (32 `SB_RAM40_4K` primitives). An
+address beyond that silently aliases back into the same 8192 words rather than reaching
+anywhere new, since the hardware only looks at the low 13 address bits.
 
 ## Instruction Set Architecture
 
@@ -135,66 +141,163 @@ The system has 16 base opcodes.  This is the first 4 bits of the 16bit fixed wid
 
 ## Setup
 
-Install [icestorm](http://www.clifford.at/icestorm/) for your computer once:
+Install the toolchain once, via [apio](https://github.com/FPGAwars/apio) (which manages
+the actual yosys/nextpnr-ice40/icepack binaries under the hood) and
+[tinyprog](https://github.com/tinyfpga/TinyFPGA-Bootloader) (for flashing over USB):
 
 ```sh
-sudo apt-get install build-essential clang bison flex libreadline-dev \
-                     gawk tcl-dev libffi-dev git mercurial graphviz   \
-                     xdot pkg-config python python3 libftdi-dev
+pip install --user apio tinyprog
+apio packages install
+```
 
+This installs the real toolchain under `~/.apio/packages/oss-cad-suite/` - put it on
+your `PATH` before building:
 
-git clone https://github.com/cliffordwolf/icestorm.git icestorm
-cd icestorm
-make -j$(nproc)
-sudo make install
-cd ..
-
-git clone https://github.com/cseed/arachne-pnr.git arachne-pnr
-cd arachne-pnr
-make -j$(nproc)
-sudo make install
-cd ..
-
-git clone https://github.com/cliffordwolf/yosys.git yosys
-cd yosys
-make -j$(nproc)
-sudo make install
-cd ..
-
-pip install --user tinyprog
+```sh
+export PATH="$HOME/.apio/packages/oss-cad-suite/bin:$PATH"
 ```
 
 ## Build
 
-Build the project:
+Build the bitstream (reads whatever `program.hex` is currently sitting in the project
+root - see "Assembling a program" below for how that file gets generated):
+
 ```shell
 make clean
-make build
+make
 ```
+
+This produces `tiny16.bin`, ready to flash.
 
 ## Test
 
-Run the testbench:
+Run the Verilog testbench:
 ```shell
-make test
-open tiny16.vcd
+make tiny16.tb
+vvp tiny16.tb
+open tiny16.vcd   # view the waveform, e.g. with GTKWave
 ```
 
 ## Install
 
-Install on the board:
+Press the TinyFPGA BX's reset button to drop it into bootloader mode, then flash:
+
 ```shell
-make prog
+sudo chmod 666 /dev/ttyACM0   # if needed, so tinyprog can open the port
+make upload
 ```
+
+## Assembling a program
+
+Programs are written in tiny16 assembly (see `compiler/examples/`) and turned into
+`program.hex` by the Crystal-based assembler in `compiler/`:
+
+```shell
+cd compiler
+shards build
+```
+
+This produces `compiler/bin/t16as`. See `compiler/README.md` for the full `--org`/
+`--size` flag reference - the short version:
+
+- **Flashing a full program as the computer's entire memory image** (like the monitor
+  below): assemble with `--size 8192` (matching `memory.v`'s current word count), then
+  copy the result into the project root before `make`:
+  ```shell
+  ./bin/t16as --size 8192 examples/drumon.s
+  cp program.hex ../program.hex
+  ```
+  Without `--size`, the output isn't padded to fill memory - fine for a snippet you're
+  depositing by hand (see below), but *not* what you want to flash as the whole system
+  image, since unfilled words are undefined in simulation (and not guaranteed to be any
+  particular value on real hardware either).
+- **Writing a small program to load into a running monitor by hand**, instead of
+  reflashing: assemble with `--org ADDR` (the address you intend to deposit it at) and
+  no `--size`. The assembler resolves every label/branch for that address and prints a
+  ready-to-paste `w`/`e` command pair for the monitor - see "Loading other programs"
+  below.
+
+## Running the drumon monitor
+
+`drumon.s` (in `compiler/examples/`) is a small WozMon-style monitor - the default
+"operating system" this project boots into. Build and flash it like any other program:
+
+```shell
+cd compiler
+shards build
+./bin/t16as --size 8192 examples/drumon.s
+cp program.hex ../program.hex
+cd ..
+make clean && make
+# press the board's reset button, then:
+make upload
+```
+
+Connect to it over the FTDI serial adapter (115200 baud, 8N1) with any terminal program,
+e.g. [picocom](https://github.com/npat-efault/picocom):
+
+```shell
+sudo chmod 666 /dev/ttyUSB0
+picocom -b 115200 /dev/ttyUSB0
+```
+
+You should see a `>` prompt. Three commands are available, all using uppercase hex
+digits:
+
+| Command | Syntax | What it does |
+|---|---|---|
+| `r` | `r addr` or `r addr1.addr2` | Prints the value at `addr`, or every value from `addr1` through `addr2` if a `.` and a second address follow |
+| `w` | `w addr: val val val ...` | Deposits each value at consecutive addresses starting at `addr`, until you press Enter |
+| `e` | `e addr` | Jumps to `addr` and runs whatever's there. If that code `RET`s, control comes back to the prompt |
+
+Example - at the `>` prompt, type `r0004` and press Enter. Note that the monitor
+doesn't echo the command letter itself (`r`/`w`/`e`) - only the address/value digits
+you type afterward get echoed, by the `readnum` routine that reads them - so what
+appears on screen is:
+```
+>addr: 0004
+: 1B3E
+>
+```
+
+Exit picocom with `Ctrl-A` then `Ctrl-X`.
+
+## Loading other programs from the terminal
+
+Anything from roughly `0x0400` up to (but leaving a few hundred words of margin below)
+the stack's top at `0x1FFF` is open for your own programs - there's no memory
+protection, so it's on you to avoid overlapping drumon's own code or the stack's actual
+working depth. `0x0300`-ish and up is a reasonable, safe starting point.
+
+1. Write your program as ordinary tiny16 assembly - branches, loops, subroutines, all
+   fine, since `--org` makes every label resolve correctly for wherever you place it:
+   ```shell
+   cd compiler
+   ./bin/t16as --org 0x0300 examples/hello_drumon.s
+   ```
+2. This prints something like:
+   ```
+   Paste into drumon to deposit this program at 0x0300:
+   w0300 2A03 1A09 1B0D A040 2301 1328 8043 A140 8004 0048 0065 ...
+   Then run it with: e0300
+   ```
+3. Paste the `w...` line into your terminal connected to the running monitor, press
+   Enter, then type the `e...` line and press Enter to run it.
+
+See `compiler/examples/hello_drumon.s` for a worked example (a "Hello, World!" that
+calls directly into drumon's own `print` routine and returns to the prompt via `RET`
+instead of halting), and `compiler/examples/exec_target.s` for a minimal one.
 
 # Contributing
 
 ## TODO
 
-- [ ] add .text, .data, .end sections with address
-- [ ] implement uart for terminal support
-- [ ] create wozman for firmware operating system
+- [x] implement uart for terminal support
+- [x] create a WozMon-style monitor (`drumon.s`) for firmware/OS support
+- [ ] add `.text`/`.data`/`.end` sections with address (t16as.cr currently only
+      supports one `--org` per whole file, not multiple sections within one file)
 - [ ] support interrupts
 - [ ] support memory mapped devices
 - [ ] support flash for program storage
-- [ ] create c6502 transpiler
+- [ ] explore a BASIC interpreter, informed by (not a literal port of) the original
+      Microsoft BASIC for 6502's design
