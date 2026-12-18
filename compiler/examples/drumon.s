@@ -204,3 +204,9 @@ printnext:		 LDP  A1, s0
 							 RET
 
 txt:           "addr: "
+
+; Pad the output to memory.v's full 8192-word block-RAM budget - this is
+; the computer's entire memory image, flashed as-is, so every word needs
+; a defined value (the hardware's behavior for an unfilled word on real
+; hardware isn't something this project has verified either way).
+.fill 8192

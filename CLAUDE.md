@@ -16,11 +16,15 @@ Needed before any `make`/`yosys`/`nextpnr-ice40`/`icepack`/`iverilog` command.
 ## Build / flash workflow
 
 ```sh
-cd compiler && shards build                                    # build the assembler
-./bin/t16as --size 8192 --out ../program.hex examples/drumon.s  # assemble the monitor
-cd .. && make clean && make                                     # synth + pnr + pack
-make upload                                                      # flash via tinyprog
+cd compiler && shards build                             # build the assembler
+./bin/t16as --out ../program.hex examples/drumon.s       # assemble the monitor
+cd .. && make clean && make                              # synth + pnr + pack
+make upload                                               # flash via tinyprog
 ```
+`drumon.s` ends with `.fill 8192` (see "Assembler usage" below), which is what makes
+this produce a full 8192-word memory image instead of a bare snippet - there's no
+`--size` flag anymore, so any other file meant to be flashed whole needs its own
+`.fill N` line too.
 
 Flashing requires the TinyFPGA BX to be in bootloader mode and its device node to be
 writable - **both require the user**, every single time:
@@ -56,16 +60,28 @@ just ask and wait. Check `ls -la /dev/ttyACM0` before assuming it's already writ
 ## Assembler (`t16as.cr`) usage
 
 ```sh
-bin/t16as [--org ADDR] [--size N] [--out FILE] file.s
+bin/t16as [--org ADDR] [--out FILE] file.s
 ```
-- `--org ADDR`: address labels/branches resolve for (default 0).
-- `--size N`: pad output to N words (e.g. `8192`, matching `memory.v`'s current size) -
-  needed to flash as a full memory image. Omit for a snippet meant to be hand-deposited
-  into a running `drumon.s` via its `w` command - the output then holds just that
-  program's own words, and a ready-to-paste `w`/`e` command pair gets printed.
+- `--org ADDR`: address labels/branches resolve for (default 0). Added as a base
+  offset to every `.text`/`.data` section address too, if the file uses any.
 - `--out FILE`: output path (default `program.hex`).
+- `.text ADDR` / `.data ADDR`: place everything that follows at absolute address
+  `ADDR` (origin-shifted), until the next section directive or `.end`. No file-level
+  directive at all = the old single-block behavior, still fully supported.
+- `.word VALUE`: emit one raw 16-bit word - a hex/binary/decimal/char literal, or a
+  `:label` reference resolved to that label's *full* address (not split hi/lo the way
+  `LUI`/`LLI` split one).
+- `.fill N [VALUE]`: pad the output to `N` words total (`VALUE` defaults to `0x0000`)
+  - this is what makes a file assemble as a full memory image instead of a bare
+    snippet; there's no `--size` flag, so this directive is the only way to get a
+    flashable fixed-size image (see `drumon.s`'s trailing `.fill 8192`). Omit
+    `.fill` entirely for a snippet meant to be hand-deposited into a running
+    `drumon.s` via its `w` command - the output then holds just that program's own
+    words, and a ready-to-paste `w`/`e` command pair gets printed per contiguous run.
+- `.end`: stops assembly; anything after it in the file is ignored.
 - No error checking - bad syntax tends to silently produce wrong machine code or crash
-  the assembler, not report a clear error.
+  the assembler, not report a clear error. Two sections/fills writing the same address
+  is one of the few things that *does* print a warning (stderr).
 
 ## Code conventions (assembly)
 

@@ -198,23 +198,26 @@ shards build
 ```
 
 This produces `compiler/bin/t16as`. See `compiler/README.md` for the full `--org`/
-`--size`/`--out` flag reference - the short version:
+`--out` flag reference, and its "Sections" section for placing code and data at
+different addresses within one file via `.text`/`.data`/`.word`/`.fill`/`.end` - the
+short version:
 
 - **Flashing a full program as the computer's entire memory image** (like the monitor
-  below): assemble with `--size 8192` (matching `memory.v`'s current word count),
-  writing straight to the project root with `--out`:
+  below): the source file needs a `.fill 8192` line (matching `memory.v`'s current
+  word count - `drumon.s` already has one at the end), then just assemble it, writing
+  straight to the project root with `--out`:
   ```shell
-  ./bin/t16as --size 8192 --out ../program.hex examples/drumon.s
+  ./bin/t16as --out ../program.hex examples/drumon.s
   ```
-  Without `--size`, the output isn't padded to fill memory - fine for a snippet you're
-  depositing by hand (see below), but *not* what you want to flash as the whole system
-  image, since unfilled words are undefined in simulation (and not guaranteed to be any
-  particular value on real hardware either).
+  Without a `.fill` line, the output isn't padded to fill memory - fine for a snippet
+  you're depositing by hand (see below), but *not* what you want to flash as the whole
+  system image, since unfilled words are undefined in simulation (and not guaranteed
+  to be any particular value on real hardware either).
 - **Writing a small program to load into a running monitor by hand**, instead of
-  reflashing: assemble with `--org ADDR` (the address you intend to deposit it at) and
-  no `--size`. The assembler resolves every label/branch for that address and prints a
-  ready-to-paste `w`/`e` command pair for the monitor - see "Loading other programs"
-  below.
+  reflashing: assemble with `--org ADDR` (the address you intend to deposit it at),
+  and don't give the file a `.fill` line. The assembler resolves every label/branch
+  for that address and prints a ready-to-paste `w`/`e` command pair for the monitor -
+  see "Loading other programs" below.
 
 ## Running the drumon monitor
 
@@ -224,7 +227,7 @@ This produces `compiler/bin/t16as`. See `compiler/README.md` for the full `--org
 ```shell
 cd compiler
 shards build
-./bin/t16as --size 8192 --out ../program.hex examples/drumon.s
+./bin/t16as --out ../program.hex examples/drumon.s
 cd ..
 make clean && make
 # press the board's reset button, then:
@@ -292,8 +295,8 @@ instead of halting), and `compiler/examples/exec_target.s` for a minimal one.
 
 - [x] implement uart for terminal support
 - [x] create a WozMon-style monitor (`drumon.s`) for firmware/OS support
-- [ ] add `.text`/`.data`/`.end` sections with address (t16as.cr currently only
-      supports one `--org` per whole file, not multiple sections within one file)
+- [x] add `.text`/`.data`/`.end` sections with address (see `compiler/README.md`'s
+      "Sections" section, and `compiler/examples/sections_demo.s`)
 - [ ] support interrupts
 - [ ] support memory mapped devices
 - [ ] support flash for program storage

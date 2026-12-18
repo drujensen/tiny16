@@ -161,7 +161,22 @@ class T16as
     } of String => String
   end
 
-  def compile(origin : Int32 = 0) : Array(String)
+  # Parses a hex (0x..), binary (0b..), char ('c'), or decimal literal into
+  # its integer value. Shared by .text/.data addresses, .word values, and
+  # .fill's size/fill-value arguments.
+  private def parse_literal(val : String) : Int32
+    if val.starts_with?("0x")
+      val[2..-1].to_i(16)
+    elsif val.starts_with?("0b")
+      val[2..-1].to_i(2)
+    elsif val.starts_with?("'") && val.ends_with?("'") && val.size == 3
+      val[1].ord
+    else
+      val.to_i
+    end
+  end
+
+  def compile(origin : Int32 = 0) : {Array(String), Array(Int32), Int32, Int32?, Int32}
     # split into lines
     program = ARGF.gets_to_end.split("\n")
 
@@ -180,6 +195,53 @@ class T16as
         parts.join("\"")
       else
         line.gsub(",", " ").gsub(/\s+/, " ")
+      end
+    end
+
+    puts "resolving .text/.data/.fill directive arguments"
+    # Resolve each directive's hex/binary/char/decimal argument(s) to plain
+    # decimal numbers right now, before they reach the generic hex-literal
+    # pass further below (which rewrites any bare "0x..." token on *any*
+    # line - directives included - into a raw binary string, leaving
+    # nothing recognizable as a number by the time later passes run).
+    program = program.map do |line|
+      if match = line.match(/^\.(text|data)\s+(\S+)$/)
+        ".#{match[1]} #{parse_literal(match[2])}"
+      elsif match = line.match(/^\.fill\s+(\S+)(?:\s+(\S+))?$/)
+        fill_size = parse_literal(match[1])
+        fill_value = match[2]? ? parse_literal(match[2].not_nil!) : 0
+        ".fill #{fill_size} #{fill_value}"
+      else
+        line
+      end
+    end
+
+    puts "converting .word directives to raw binary"
+    # .word takes a hex/binary/decimal/char literal (resolved immediately,
+    # right here) or a :label reference (left as-is - resolved once every
+    # label's address is known, in the label-position-replace pass below).
+    word_regex = /^(?:([a-zA-Z][a-zA-Z0-9_]*):\s*)?\.word\s+(\S+)$/
+    program = program.map do |line|
+      if match = line.match(word_regex)
+        label = match[1]?
+        val = match[2]
+
+        new_line = if val.starts_with?(":")
+                     ".word #{val}"
+                   else
+                     value = parse_literal(val)
+
+                     if value > 0xFFFF
+                       STDERR.puts "warning: .word value #{val} exceeds 16 bits, truncating"
+                       value &= 0xFFFF
+                     end
+
+                     value.to_s(2).rjust(16, '0')
+                   end
+
+        label ? "#{label}: #{new_line}" : new_line
+      else
+        line
       end
     end
 
@@ -378,17 +440,54 @@ class T16as
     end
     puts program
 
-    # track labels with their line number - offset by origin so a
-    # program meant to be deposited somewhere other than address 0 (see
-    # the --org flag below) gets branch/jump targets that are correct
-    # for where it will actually live, not where it was assembled from.
+    # Walk the program assigning each remaining line an absolute address,
+    # honoring .text/.data section directives - which jump the running
+    # address instead of emitting a word of their own - .fill, which
+    # records the output's total size/fill-value instead of emitting a
+    # word - and .end, which truncates everything after it. --org shifts
+    # every section address uniformly, so a whole sectioned program can
+    # still be relocated as a unit (e.g. for depositing via drumon's "w"
+    # command). .fill's size is absolute (not origin-shifted) - it
+    # describes the fixed total size of the output image, same as
+    # memory.v's word count, regardless of where the program itself sits
+    # within it.
     labels = {} of String => Int32
-    program.each_with_index do |line, index|
-      if line.matches?(/^[a-zA-Z][a-zA-Z0-9_]*:\s/)
-        labels[line.split(": ")[0]] = index + origin
-        program[index] = line.split(": ")[1].strip
+    addresses = [] of Int32
+    entry_addr = origin
+    seen_text_section = false
+    fill_size = nil.as(Int32?)
+    fill_value = 0
+    current_addr = origin
+    resolved = [] of String
+    program.each do |line|
+      break if line == ".end"
+
+      if match = line.match(/^\.(text|data)\s+(\S+)$/)
+        current_addr = origin + match[2].to_i
+        if match[1] == "text" && !seen_text_section
+          entry_addr = current_addr
+          seen_text_section = true
+        end
+        next
       end
+
+      if match = line.match(/^\.fill\s+(\S+)\s+(\S+)$/)
+        STDERR.puts "warning: multiple .fill directives, last one wins" if fill_size
+        fill_size = match[1].to_i
+        fill_value = match[2].to_i
+        next
+      end
+
+      if line.matches?(/^[a-zA-Z][a-zA-Z0-9_]*:\s/)
+        labels[line.split(": ")[0]] = current_addr
+        line = line.split(": ")[1].strip
+      end
+
+      resolved << line
+      addresses << current_addr
+      current_addr += 1
     end
+    program = resolved
     puts "identifying labels: #{labels}"
 
     # replace labels with position
@@ -398,7 +497,9 @@ class T16as
         label = line.split(":")[1].strip
         addr = labels[label]
 
-        if line.includes?("LUI") # upper 8 bits of address
+        if line.starts_with?(".word") # full 16-bit address, not split into upper/lower
+          program[index] = addr.to_s(2).rjust(16, '0')
+        elsif line.includes?("LUI") # upper 8 bits of address
           replace = (addr >> 8).to_s(2).rjust(8, '0')
           program[index] = line.gsub(/:[a-zA-Z][a-zA-Z0-9_]*$/, "#{replace}")
         else
@@ -440,30 +541,21 @@ class T16as
     end
     puts program
 
-    return program
+    return {program, addresses, entry_addr, fill_size, fill_value}
   end
 end
 
 origin = 0
-size = nil
 output_file = "program.hex"
 OptionParser.parse do |parser|
-  parser.banner = "Usage: t16as [--org ADDR] [--size N] [--out FILE] file.s"
+  parser.banner = "Usage: t16as [--org ADDR] [--out FILE] file.s"
   parser.on("--org ADDR", "Starting address (decimal or 0x-prefixed hex) this " \
             "program's labels/branch targets are computed for. Defaults to 0 " \
             "(a program assembled to run starting at address 0). Pass the " \
             "address you intend to deposit it at via drumon's \"w\" command " \
-            "otherwise.") do |addr|
+            "otherwise. Added as a base offset to every .text/.data section " \
+            "address too, if the file uses any.") do |addr|
     origin = addr.starts_with?("0x") ? addr[2..-1].to_i(16) : addr.to_i
-  end
-  parser.on("--size N", "Pad the output with zero words up to N total " \
-            "(matching memory.v's actual word count, e.g. 8192) - needed " \
-            "for a program meant to be flashed as a full memory image. " \
-            "Omit entirely for a snippet meant to be hand-deposited into a " \
-            "running monitor instead: the output then holds just this " \
-            "program's own words, and a ready-to-paste drumon \"w\" command " \
-            "is printed.") do |n|
-    size = n.to_i
   end
   parser.on("--out FILE", "Output file (default: program.hex).") do |path|
     output_file = path
@@ -471,19 +563,58 @@ OptionParser.parse do |parser|
 end
 
 t16as = T16as.new
-program = t16as.compile(origin)
+program, addresses, entry_addr, fill_size, fill_value = t16as.compile(origin)
 hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
 
-File.open(output_file, "w") do |f|
-  hex_words.each { |w| f.puts w }
-  if s = size
-    (0..(s - hex_words.size - 1)).each { |i| f.puts "0000" }
+# Collapse (address, word) pairs into a map, keyed by final address - a
+# plain index into `program` no longer lines up with the actual address
+# once .text/.data sections jump the running address around.
+words_by_addr = {} of Int32 => String
+addresses.each_with_index do |addr, i|
+  if words_by_addr.has_key?(addr)
+    STDERR.puts "warning: address 0x#{addr.to_s(16).rjust(4, '0').upcase} " \
+                "written more than once (overlapping .text/.data sections?)"
   end
+  words_by_addr[addr] = hex_words[i]
 end
 
-unless size
+if s = fill_size
+  fill_word = fill_value.to_s(16).rjust(4, '0').upcase
+  image = Array.new(s, fill_word)
+  words_by_addr.each do |addr, word|
+    if addr < s
+      image[addr] = word
+    else
+      STDERR.puts "warning: address 0x#{addr.to_s(16).rjust(4, '0').upcase} " \
+                  "exceeds .fill size #{s}, dropping"
+    end
+  end
+  File.open(output_file, "w") { |f| image.each { |w| f.puts w } }
+else
+  sorted = words_by_addr.to_a.sort_by { |(addr, _)| addr }
+  File.open(output_file, "w") { |f| sorted.each { |(_, word)| f.puts word } }
+
+  # Group into contiguous runs so a program with more than one section
+  # (e.g. .text and .data at different addresses) prints one paste-ready
+  # "w" command per run, instead of a single command that assumes
+  # everything sits back-to-back.
+  runs = [] of Array({Int32, String})
+  sorted.each do |pair|
+    addr, _ = pair
+    if runs.empty? || addr != runs[-1][-1][0] + 1
+      runs << [pair]
+    else
+      runs[-1] << pair
+    end
+  end
+
   puts ""
-  puts "Paste into drumon to deposit this program at 0x#{origin.to_s(16).rjust(4, '0').upcase}:"
-  puts "w#{origin.to_s(16).rjust(4, '0').upcase} #{hex_words.join(" ")}"
-  puts "Then run it with: e#{origin.to_s(16).rjust(4, '0').upcase}"
+  runs.each_with_index do |run, i|
+    start_addr = run[0][0]
+    words = run.map { |(_, word)| word }
+    puts "Paste into drumon to deposit this program at 0x#{start_addr.to_s(16).rjust(4, '0').upcase}:"
+    puts "w#{start_addr.to_s(16).rjust(4, '0').upcase} #{words.join(" ")}"
+    puts "" if i < runs.size - 1
+  end
+  puts "Then run it with: e#{entry_addr.to_s(16).rjust(4, '0').upcase}"
 end
