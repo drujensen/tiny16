@@ -1,5 +1,29 @@
 require "option_parser"
 
+# Reads a source file into lines, splicing in any `.include "path"` line's
+# own lines recursively (resolved relative to the including file's own
+# directory, like C's `#include "..."`). `seen` tracks already-included
+# absolute paths so a diamond dependency - two files both including a
+# third - only pulls that third file in once; without this, its labels
+# would be defined (and its code emitted) twice, and every internal jump
+# inside the first copy would resolve to the second copy's addresses.
+def read_source(path : String, seen : Set(String)) : Array(String)
+  abs_path = File.expand_path(path)
+  return [] of String if seen.includes?(abs_path)
+  seen << abs_path
+
+  lines = [] of String
+  File.read_lines(abs_path).each do |raw_line|
+    if match = raw_line.strip.match(/^\.include\s+"([^"]+)"$/)
+      inc_path = File.expand_path(match[1], File.dirname(abs_path))
+      lines.concat(read_source(inc_path, seen))
+    else
+      lines << raw_line
+    end
+  end
+  lines
+end
+
 class T16as
   VERSION = "0.1.0"
   property aliases = {} of String => String
@@ -176,9 +200,8 @@ class T16as
     end
   end
 
-  def compile(origin : Int32 = 0) : {Array(String), Array(Int32), Int32, Int32?, Int32}
-    # split into lines
-    program = ARGF.gets_to_end.split("\n")
+  def compile(lines : Array(String), origin : Int32 = 0) : {Array(String), Array(Int32), Int32, Int32?, Int32}
+    program = lines
 
     # remove comments, extra space and empty lines
     program = program.map { |line| line.split(";")[0].strip }.reject(&.empty?)
@@ -562,8 +585,11 @@ OptionParser.parse do |parser|
   end
 end
 
+input_file = ARGV[0]? || (STDERR.puts "usage: t16as [--org ADDR] [--out FILE] file.s"; exit(1))
+lines = read_source(input_file, Set(String).new)
+
 t16as = T16as.new
-program, addresses, entry_addr, fill_size, fill_value = t16as.compile(origin)
+program, addresses, entry_addr, fill_size, fill_value = t16as.compile(lines, origin)
 hex_words = program.map { |line| line.to_i(2).to_s(16).rjust(4, '0').upcase }
 
 # Collapse (address, word) pairs into a map, keyed by final address - a

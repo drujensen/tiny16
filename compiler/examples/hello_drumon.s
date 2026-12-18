@@ -18,8 +18,9 @@ LUI a0, 0x03    ; upper(0x0309) - address of the string below
 LLI a0, 0x09    ; lower(0x0309) - code is 9 words, string starts right after
 LLI a1, 0xD     ; "Hello, World!" is 13 characters
 PSH RA          ; save execute:'s return address - print below clobbers RA
-LUI BA, 0x01    ; upper(0x0128) - drumon's print: address in this build
-LLI BA, 0x28    ; lower(0x0128)
+LUI BA, 0x00    ; upper(0x003D) - drumon's print: address in this build
+LLI BA, 0x3D    ; lower(0x003D) - stdlib.s's print: moved here since drumon
+                ; now .includes it rather than defining it itself
 JALR RA, BA     ; call print(a0, a1)
 POP RA          ; restore execute:'s return address
 RET             ; back to the monitor prompt

@@ -79,6 +79,14 @@ bin/t16as [--org ADDR] [--out FILE] file.s
     `drumon.s` via its `w` command - the output then holds just that program's own
     words, and a ready-to-paste `w`/`e` command pair gets printed per contiguous run.
 - `.end`: stops assembly; anything after it in the file is ignored.
+- `.include "path"`: splice another file's lines in at this point, resolved relative
+  to the *including* file's own directory (like C's `#include "..."`). Processed
+  before any other pass, recursively, with an include-guard (by resolved absolute
+  path) so a diamond dependency doesn't duplicate a file's labels. This is real
+  static linking in the usual sense - the included code gets a separate copy in
+  every program that includes it, not a single shared resident instance - not a
+  true linker (no object format, no symbol export/import, no dead-code elimination:
+  the whole included file is always pulled in, needed or not).
 - No error checking - bad syntax tends to silently produce wrong machine code or crash
   the assembler, not report a clear error. Two sections/fills writing the same address
   is one of the few things that *does* print a warning (stderr).
@@ -88,9 +96,12 @@ bin/t16as [--org ADDR] [--out FILE] file.s
 - Registers: `S0-S4` are callee-saved (save/restore via `PSHR`/`POPR` if a subroutine
   uses them as scratch); `A0-A5` are caller-saved/scratch, used for args and return
   values by convention.
-- `safeout` (in `drumon.s`) auto-appends LF after any CR it sends, so terminals
-  advance a line properly - every subroutine that prints a line ending should go
-  through it rather than calling `OUT` directly.
+- I/O routines (`getchar`/`putchar`/`safeout`/`print`/`readnum`) live in
+  `compiler/stdlib/stdlib.s`, pulled into `drumon.s` (and any program that wants them)
+  via `.include "../stdlib/stdlib.s"` - don't redefine them locally. `safeout`
+  auto-appends LF after any CR it sends, so terminals advance a line properly - every
+  routine that prints a line ending should go through it rather than calling
+  `putchar`/`OUT` directly.
 - A subroutine that calls *another* subroutine and needs to return to its own caller
   afterward must `PSH RA` before the nested call and `POP RA` after - the nested call's
   own `JALR RA, ...` overwrites `RA` with its own return point.
@@ -111,9 +122,14 @@ bin/t16as [--org ADDR] [--out FILE] file.s
   wherever the stack is actively working - nested calls' own pushes dip noticeably
   below the idle `SP` value, and a collision looks exactly like a logic bug, not a
   stack overflow, in whatever it overwrites.
-- `drumon.s` occupies roughly `0x0000`-`0x0140`ish (grows slightly as it's edited) -
-  check its current label table (`puts "identifying labels: ..."` in the assembler's
-  own stdout) before picking an address for a new snippet. `0x0300` and up has been
-  the comfortable, conventionally-used starting point so far.
-- There is no memory protection, no linker, and no multi-file compilation - one source
-  file is one contiguous block of addresses, start to finish.
+- `drumon.s` (stdlib.s included) occupies roughly `0x0000`-`0x0170`ish (grows
+  slightly as either file is edited) - check its current label table (`puts
+  "identifying labels: ..."` in the assembler's own stdout) before picking an address
+  for a new snippet, or before hardcoding a call into one of its resident routines
+  (see `hello_drumon.s`, which hardcodes `print:`'s address - it has to be updated
+  whenever stdlib.s or drumon.s shifts that address). `0x0300` and up has been the
+  comfortable, conventionally-used starting point so far.
+- There is no memory protection and no real linker - `.include` is a textual splice
+  (static linking in the ordinary sense: duplicated into every program that uses it),
+  not a shared object format with symbol resolution. Beyond that, one source file is
+  one contiguous block of addresses, start to finish.

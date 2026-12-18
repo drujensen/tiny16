@@ -279,7 +279,7 @@ working depth. `0x0300`-ish and up is a reasonable, safe starting point.
 2. This prints something like:
    ```
    Paste into drumon to deposit this program at 0x0300:
-   w0300 2A03 1A09 1B0D A040 2301 1328 8043 A140 8004 0048 0065 ...
+   w0300 2A03 1A09 1B0D A040 2300 133D 8043 A140 8004 0048 0065 ...
    Then run it with: e0300
    ```
 3. Paste the `w...` line into your terminal connected to the running monitor, press
@@ -297,6 +297,15 @@ instead of halting), and `compiler/examples/exec_target.s` for a minimal one.
 - [x] create a WozMon-style monitor (`drumon.s`) for firmware/OS support
 - [x] add `.text`/`.data`/`.end` sections with address (see `compiler/README.md`'s
       "Sections" section, and `compiler/examples/sections_demo.s`)
+- [x] add a standard library of shared I/O routines (`compiler/stdlib/stdlib.s`),
+      statically linked in via `.include` - see `compiler/README.md`'s "Sharing code"
+      section. `drumon.s` itself includes it rather than defining its own copies.
+- [ ] a real linker - `.include` only gets you static linking (duplicated per
+      program); there's still no way for a program assembled separately from
+      `drumon.s` to call into *drumon's own resident copy* of a stdlib routine
+      without hardcoding its current address (see `hello_drumon.s`). Would need
+      either a stable jump-table/ABI convention at fixed addresses, or a real
+      object format with an exported symbol table.
 - [ ] support interrupts
 - [ ] support memory mapped devices
 - [ ] support flash for program storage

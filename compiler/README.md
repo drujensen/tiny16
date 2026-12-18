@@ -91,14 +91,42 @@ exactly as before). See `examples/sections_demo.s` for a complete worked example
   more than once` on stderr - this assembler otherwise does no error checking (see
   "Development" below), so this is one of the few cases it actually flags.
 
+## Sharing code: `.include`
+
+**`.include "path"`** splices another file's lines in at that point, resolved
+relative to the *including* file's own directory (like C's `#include "..."`).
+Processed recursively, before any other pass, with an include-guard keyed by each
+file's resolved absolute path - a diamond dependency (two files both including the
+same third file) only pulls that third file in once, rather than defining its labels
+(and emitting its code) twice.
+
+This is genuinely *static* linking in the ordinary sense of the term: the included
+file's code is duplicated into every program that includes it, rather than shared as
+one resident copy other programs call into at runtime. It is not a real linker -
+there's no object format, no symbol export/import list, and no dead-code elimination
+(an entire included file is always pulled in wholesale, used or not). See
+`compiler/stdlib/stdlib.s` (the shared I/O routines - `getchar`, `putchar`, `safeout`,
+`print`, `readnum`) and `drumon.s`'s `.include "../stdlib/stdlib.s"` for the intended
+usage: pull in the library you need, call its routines like any other subroutine.
+
+One consequence worth knowing: because each program gets its *own* assembled copy of
+whatever it includes, a program that's hand-deposited into an already-running
+`drumon.s` (rather than included at the monitor's own build time) can't call into
+*drumon's* resident copy of these routines without hardcoding its current address -
+see `hello_drumon.s`, which does exactly that, and has to be updated whenever
+`stdlib.s`/`drumon.s` changes shift that address. There's no stable jump-table/ABI
+convention for calling into a resident program's internals - only `.include`, which
+works for assembling against a library's *source*, not calling into a *running*
+instance of it.
+
 ## Development
 
 This is a minimalistic solution. There is no error checking (invalid syntax tends to
 either crash the assembler or silently produce wrong machine code rather than a clear
-error message), and - aside from the `--org` flag and `.text`/`.data`/`.word`/`.fill`
-sections above - the assembly code is laid out to match memory one-to-one, with no
-linker, no relocatable object format, and no support for splitting a program across
-multiple source files.
+error message), and - aside from the `--org` flag, `.text`/`.data`/`.word`/`.fill`
+sections, and `.include` above - the assembly code is laid out to match memory
+one-to-one, with no real linker, no relocatable object format, and no symbol
+export/import between files.
 
 ## Contributing
 
