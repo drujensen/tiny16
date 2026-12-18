@@ -447,7 +447,7 @@ File.open("program.hex", "w") do |f|
   program.each do |line|
     f.puts line.to_i(2).to_s(16).rjust(4, '0').upcase
   end
-  (0..(4096 - program.size - 1)).each do |i|
+  (0..(8192 - program.size - 1)).each do |i|
     f.puts "0000"
   end
 end
