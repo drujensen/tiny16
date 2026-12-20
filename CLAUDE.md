@@ -116,7 +116,17 @@ bin/t16as [--org ADDR] [--out FILE] file.s
   block-RAM budget (32 `SB_RAM40_4K` primitives). Registers are 16-bit and can
   nominally address 64K, but anything beyond `0x1FFF` silently aliases back into the
   same 8192 words (the hardware only looks at the low 13 address bits) - no fault, no
-  warning.
+  warning - **except** `0x8000`/`0x8001`, which `tiny16.v` intercepts ahead of
+  `memory.v`'s truncation for memory-mapped GPIO (see "GPIO" below); every other
+  address above `0x1FFF` still aliases as described.
+- 16-pin memory-mapped GPIO (`gpio.v`): `0x8000` = direction (1 = output, 0 = input,
+  resets to all-input), `0x8001` = data (write always sets the output latch
+  regardless of direction; read returns the latch for output-configured bits or the
+  live synchronized pin level for input-configured ones). Bit 0 = `PIN_6` through
+  bit 15 = `PIN_21` on the TinyFPGA BX's silkscreen - read/write via ordinary
+  `LDP`/`STP` through a register holding `0x8000`/`0x8001`, no new opcodes. Chosen
+  over the alternative of parking GPIO at the top of the existing 8192-word range
+  specifically so it costs zero RAM words and needs no change to `SP`'s reset value.
 - `SP` resets to `0x1FFF` (top of memory) and the stack grows **down**. Leave real
   margin (a few hundred words) between any address you pick for a program/test and
   wherever the stack is actively working - nested calls' own pushes dip noticeably

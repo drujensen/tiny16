@@ -139,6 +139,40 @@ The system has 16 base opcodes.  This is the first 4 bits of the 16bit fixed wid
 |               | POP S3       |
 |               | POP S4       |
 
+## GPIO
+
+16 pins of memory-mapped GPIO (`gpio.v`), read and written with ordinary `LDP`/`STP`
+through a register holding the address - no new opcodes:
+
+| Address | Register | Meaning |
+|---------|----------|---------|
+| `0x8000` | direction | One bit per pin: `1` = output, `0` = input. Resets to `0x0000` (all input). |
+| `0x8001` | data | Write always sets the output latch, regardless of direction (lets you preset a value before switching a pin to output). Read returns, per bit, the output latch for output-configured pins or the live (synchronized) pin level for input-configured ones. |
+
+Bit 0 is `PIN_6` through bit 15 is `PIN_21` on the TinyFPGA BX's silkscreen - the
+16 pins along the bottom edge of the board, chosen so they're easy to wire to
+something like an LED matrix in one contiguous run. (`PIN_1`-`PIN_4` are still free
+too, just not part of this mapping.)
+
+These two addresses are the *only* exception to "anything above `0x1FFF` aliases
+back into the same 8192 words" above - `tiny16.v` intercepts them ahead of
+`memory.v`'s address truncation. They were deliberately placed far past the current
+8192-word memory (rather than, say, carved out of the top of it) so GPIO costs zero
+words of real RAM and needs no change to `SP`'s reset value - and `0x8000` specifically
+so there's room for memory to grow considerably before the two ranges could ever
+collide (this board's iCE40LP8K is already at its full block-RAM budget, so that's a
+distant concern in practice, not an immediate one).
+
+Example - configure the low 4 pins as outputs and drive a pattern on them:
+```
+LDI A0, 0x8000   ; A0 = direction register's address
+LDI A1, 0x000F   ; low 4 bits output, rest stay input
+STP A1, A0        ; write direction
+LDI A0, 0x8001   ; A0 = data register's address
+LDI A1, 0x000A   ; 1010 on the 4 output pins
+STP A1, A0        ; write data - PIN_6=0, PIN_7=1, PIN_8=0, PIN_9=1
+```
+
 ## Setup
 
 Install the toolchain once, via [apio](https://github.com/FPGAwars/apio) (which manages
@@ -318,8 +352,13 @@ instead of halting), and `compiler/examples/exec_target.s` for a minimal one.
       without hardcoding its current address (see `hello_drumon.s`). Would need
       either a stable jump-table/ABI convention at fixed addresses, or a real
       object format with an exported symbol table.
-- [ ] support interrupts
-- [ ] support memory mapped devices
+- [ ] support interrupts - discussed alongside GPIO below; would need an edge
+      detector on a chosen pin, new fetch-cycle logic in `controller.v` to
+      auto-vector on it between instructions, and an enable/mask mechanism -
+      a materially bigger change than GPIO, deferred for now
+- [x] support memory mapped devices - see "GPIO" above (`0x8000`/`0x8001`,
+      `gpio.v`); the general mechanism (intercepting an address ahead of
+      `memory.v`'s truncation) is reusable for future memory-mapped peripherals
 - [ ] support flash for program storage
 - [ ] explore a BASIC interpreter, informed by (not a literal port of) the original
       Microsoft BASIC for 6502's design

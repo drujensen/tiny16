@@ -7,6 +7,7 @@
 `include "uart_rx.v"
 `include "uart_tx.v"
 `include "clock_divider.v"
+`include "gpio.v"
 
 module tiny16 (
     input  CLK,            // 16MHz clock
@@ -19,7 +20,25 @@ module tiny16 (
                             // which looked like a periodic restart glitch.
     input  RXD,            // UART serial input (from FTDI adapter TXD)
     output TXD,            // UART serial output (to FTDI adapter RXD)
-    output USBPU           // USB pull-up resistor
+    output USBPU,          // USB pull-up resistor
+    // 16-pin memory-mapped GPIO (see gpio.v) - PIN_6..PIN_21 on the
+    // TinyFPGA BX's silkscreen, bit 0 = PIN_6 through bit 15 = PIN_21.
+    inout  PIN_6,
+    inout  PIN_7,
+    inout  PIN_8,
+    inout  PIN_9,
+    inout  PIN_10,
+    inout  PIN_11,
+    inout  PIN_12,
+    inout  PIN_13,
+    inout  PIN_14,
+    inout  PIN_15,
+    inout  PIN_16,
+    inout  PIN_17,
+    inout  PIN_18,
+    inout  PIN_19,
+    inout  PIN_20,
+    inout  PIN_21
 );
     // drive USB pull-up resistor to '0' to disable USB
     assign USBPU = 0;
@@ -65,6 +84,9 @@ module tiny16 (
     wire dsp_in_en;
     wire tx_busy;
 
+    wire gpio_selected;
+    wire [15:0] gpio_out;
+
     // instantiate the clock divider module
     clock_divider div (
         .clk(CLK),
@@ -102,14 +124,39 @@ module tiny16 (
     end
 
     // instantiate the memory module
+    //
+    // in_en is gated with ~gpio_selected so a write to one of gpio's
+    // two addresses (0x8000/0x8001) never also lands in real memory -
+    // without this, it would: memory.v only looks at the address's low
+    // 13 bits, under which both of gpio's addresses alias back to real
+    // addresses 0x0000/0x0001 (see gpio.v's header comment).
     memory mem (
         .clk(clk_1mhz),
         .addr_en(mem_addr_en),
         .addr(bus_out),
-        .in_en(mem_in_en),
+        .in_en(mem_in_en & ~gpio_selected),
         .in(bus_out),
         .out_en(mem_out_en),
         .out(mem_out)
+    );
+
+    // instantiate the gpio module - fed the same generic memory-access
+    // signals as the memory module above (every memory-touching
+    // instruction - LDP/STP, PUSH/POP, the indirect ALU ops - funnels
+    // through these same four wires), and independently decides
+    // whether its own latched address is the one being targeted.
+    gpio gpio (
+        .clk(clk_1mhz),
+        .rst(rst_sync),
+        .addr_en(mem_addr_en),
+        .addr(bus_out),
+        .in_en(mem_in_en),
+        .in(bus_out),
+        .out(gpio_out),
+        .selected(gpio_selected),
+        .pins({PIN_21, PIN_20, PIN_19, PIN_18, PIN_17, PIN_16, PIN_15,
+               PIN_14, PIN_13, PIN_12, PIN_11, PIN_10, PIN_9, PIN_8,
+               PIN_7, PIN_6})
     );
 
     // instantiate the registers module
@@ -183,7 +230,7 @@ module tiny16 (
         .rst(rst_sync),
         .alu_out_en(alu_out_en),
         .alu_out(alu_out),
-        .mem_out_en(mem_out_en),
+        .mem_out_en(mem_out_en & ~gpio_selected),
         .mem_out(mem_out),
         .reg_out_en(reg_out_en),
         .reg_out(reg_out),
@@ -191,6 +238,8 @@ module tiny16 (
         .ctl_out(ctl_out),
         .kbd_out_en(kbd_out_en),
         .kbd_out(kbd_out),
+        .gpio_out_en(mem_out_en & gpio_selected),
+        .gpio_out(gpio_out),
         .out(bus_out)
     );
 

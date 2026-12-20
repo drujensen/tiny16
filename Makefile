@@ -10,6 +10,7 @@ SOURCES = \
 	bus.v \
 	clock_divider.v \
 	controller.v \
+	gpio.v \
 	memory.v \
 	registers.v \
 	step.v \

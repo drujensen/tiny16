@@ -11,6 +11,8 @@ module bus (
   input [15:0] ctl_out,
   input kbd_out_en,
   input [15:0] kbd_out,
+  input gpio_out_en,
+  input [15:0] gpio_out,
   output [15:0] out
 );
 
@@ -20,5 +22,6 @@ module bus (
                reg_out_en ? reg_out :
                ctl_out_en ? ctl_out :
                kbd_out_en ? kbd_out :
+               gpio_out_en ? gpio_out :
                16'h0000;
 endmodule
