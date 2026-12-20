@@ -39,8 +39,12 @@ pcwait:        STAT s0
 ; terminator Enter" depend on that.
 safeout:       PSHR
                JSR  :putchar
-               LLI  s2, 0x0D
-               BNE  A1, s2, :sodone      ; not a CR -> done
+               LDI  s2, 0x000D           ; LDI, not LLI - s2 is compared against A1
+               BNE  A1, s2, :sodone      ; across its full 16 bits below; a caller whose
+                                         ; own s2 holds an arbitrary 16-bit value right
+                                         ; before calling in would otherwise leave a
+                                         ; stale nonzero upper byte here, and a real CR
+                                         ; (A1 == 0x000D) would wrongly compare unequal
                LD   s3, A1               ; save A1 (0x0D) before clobbering it
                LLI  A1, 0x0A
                JSR  :putchar
@@ -68,8 +72,15 @@ printnext:     LDP  A1, s0
 ; value in A0 and the terminator character in A1 - the terminator is
 ; echoed too.
 readnum:       PSHR
-               LLI  s0, 0x0           ; accumulator
-               LLI  s2, 0x4            ; shift amount for SLL
+               LDI  s0, 0x0000        ; accumulator - LDI, not LLI: this is compared
+                                       ; against the final value across its full 16
+                                       ; bits by callers, so a stale nonzero upper
+                                       ; byte (left by LLI, from whatever a prior
+                                       ; caller held here) would corrupt the result
+               LDI  s2, 0x0004         ; shift amount for SLL - same reasoning: SLL
+                                       ; uses s2's full value as the shift count, and
+                                       ; a stale upper byte would shift by a huge
+                                       ; amount instead of 4
 rnnext:        JSR  :getchar
                LLI  A1, 0x0D            ; Enter
                BEQ  A0, A1, :rnterm

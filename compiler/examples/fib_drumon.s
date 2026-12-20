@@ -28,7 +28,11 @@ PSHR                   ; this routine uses s0-s4 as scratch, and drumon's
                         ; main loop depends on s1-s4 surviving whatever runs
                         ; between prompts (they hold its 'r'/'w'/'e'/'h'
                         ; command characters)
-LLI  S0, 0x28           ; 40 terms
+LDI  S0, 0x0028         ; 40 terms - LDI, not LLI: this is checked against zero
+                        ; across its full 16 bits (BNE below), so a stale upper
+                        ; byte left over in S0 from whatever ran before this
+                        ; was deposited would make the loop run far longer
+                        ; than 40 times instead of exiting cleanly
 LDI  S1, 0x0000         ; current = 0 (hi)
 LDI  S2, 0x0000         ; current = 0 (lo)
 LDI  S3, 0x0000         ; next = 1 (hi)
@@ -57,9 +61,9 @@ RET
 ; that routine's RET lands back there, not in the trampoline. Same
 ; idea as the JMP alias, just to a raw address instead of a local
 ; label, since these routines aren't defined in this file.
-call_printhex4: LUI BA, 0x01   ; upper(0x0139) - drumon's printhex4: address
-                LLI BA, 0x39   ; lower(0x0139)
+call_printhex4: LUI BA, 0x01   ; upper(0x013F) - drumon's printhex4: address
+                LLI BA, 0x3F   ; lower(0x013F)
                 JALR X0, BA
-call_safeout:   LUI BA, 0x00   ; upper(0x0023) - drumon's safeout: address
-                LLI BA, 0x23   ; lower(0x0023)
+call_safeout:   LUI BA, 0x00   ; upper(0x0026) - drumon's safeout: address
+                LLI BA, 0x26   ; lower(0x0026)
                 JALR X0, BA

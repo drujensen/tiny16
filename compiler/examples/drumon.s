@@ -25,6 +25,14 @@
 ; program - every subroutine below must preserve them (hence PSHR/POPR
 ; everywhere), and must not use them as scratch itself.
 
+; This CPU has no reset vector pointing at a named entry label - it
+; just starts executing whatever's physically first in memory. The
+; .include below places stdlib.s's subroutine bodies ahead of main: in
+; memory, so without this explicit jump, reset would fall straight
+; into getchar's body as if it were top-level code (not a called
+; subroutine) and never reach main: at all.
+JMP :main
+
 .include "../stdlib/stdlib.s"
 
 main:          LLI  s1, 'r'
@@ -119,7 +127,15 @@ help:          NOP
 ; printhex4: print the 16-bit value in A0 as 4 uppercase hex digits.
 printhex4:     PSHR
 							 LD   s0, A0
-							 LLI  s2, 0xC             ; shift amount, starts at the top nibble
+							 LDI  s2, 0x000C          ; shift amount, starts at the top nibble -
+							                          ; LDI (not LLI) to force the upper byte to
+							                          ; 0 too: s2 is compared against zero (via
+							                          ; BGE below) across its full 16 bits, and a
+							                          ; caller whose own s2 holds an arbitrary
+							                          ; 16-bit value (not just a small char) right
+							                          ; before calling in would otherwise leave a
+							                          ; stale nonzero upper byte here, making the
+							                          ; digit loop run for far longer than 4 passes
 ph4next:			 LD   A0, s0
 							 SRL  A0, s2
 							 ANDI A0, 0xF

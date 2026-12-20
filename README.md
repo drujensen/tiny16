@@ -239,8 +239,18 @@ e.g. [picocom](https://github.com/npat-efault/picocom):
 
 ```shell
 sudo chmod 666 /dev/ttyUSB0
-picocom -b 115200 /dev/ttyUSB0
+picocom -b 115200 --tx-delay 50000000 /dev/ttyUSB0
 ```
+
+`--tx-delay` (nanoseconds - recent picocom versions only) paces out every character
+picocom sends, not just what you type by hand. Without it, pasting one of the long
+`w...` deposit commands from "Loading other programs" below sends every character at
+once, faster than drumon can process and echo them one at a time - the monitor has no
+input buffering, so a fast paste reliably overruns it and the deposit silently comes
+out wrong (or the whole session just hangs). 50ms/character is a safe, if slightly
+sluggish, starting point; if your picocom build doesn't support `--tx-delay`,
+`CLAUDE.md`'s "Testing" section notes this project has historically needed similarly
+generous (~150-250ms) delays on real hardware.
 
 You should see a `>` prompt. Three commands are available, all using uppercase hex
 digits:
@@ -281,7 +291,7 @@ working depth. `0x0300`-ish and up is a reasonable, safe starting point.
 2. This prints something like:
    ```
    Paste into drumon to deposit this program at 0x0300:
-   w0300 2A03 1A09 1B0D A040 2300 133D 8043 A140 8004 0048 0065 ...
+   w0300 2A03 1A09 1B0D A040 2300 1340 8043 A140 8004 0048 0065 ...
    Then run it with: e0300
    ```
 3. Paste the `w...` line into your terminal connected to the running monitor, press

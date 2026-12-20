@@ -20,8 +20,8 @@
 LDI  a0, :greeting   ; a0 = address of the string below
 LLI  a1, 0xD         ; "Hello, World!" is 13 characters
 PSH  RA              ; save execute:'s return address - print below clobbers RA
-LUI  BA, 0x00        ; upper(0x003D) - drumon's print: address in this build
-LLI  BA, 0x3D        ; lower(0x003D) - stdlib.s's print: moved here since
+LUI  BA, 0x00        ; upper(0x0041) - drumon's print: address in this build
+LLI  BA, 0x41        ; lower(0x0041) - stdlib.s's print: moved here since
                      ; drumon .includes it rather than defining it itself.
                      ; This file deliberately does NOT .include stdlib.s -
                      ; the whole point here is calling into drumon's
